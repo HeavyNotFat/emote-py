@@ -1,0 +1,5 @@
+PyQt5>=5.15,<6
+PyOpenGL>=3.1.9
+numpy>=1.24
+lz4>=4.3,<5
+pyopengltk>=0.0.4
