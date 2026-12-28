@@ -1,179 +1,585 @@
-# emote-py
+A Python library for rendering E-mote models with OpenGL, featuring built-in PSB parsing, texture preprocessing,
+animation playback, and model evaluation.
 
-不依赖 UI 框架的 E-mote PSB 解析与 OpenGL 3.3 Core 最小渲染实现。发行包名为 `emote-py`，导入时使用 `import emote`。
+**Documentation:** English | [简体中文](README.zh-CN.md)
 
-核心库只包含资产解析、网格/时间轴求值、着色器和 OpenGL 图形 API。`EmoteGL` 继承 `GLBase`，只保留 E-mote 相关的模型、时间轴和视图逻辑；PyQt5、Tkinter 只出现在 `tests/` 的薄适配层里。
+## Features
 
-![默认姿态预览](Resources/old/docs/preview.png)
+- OpenGL 3.3 Core rendering
+- Built-in PSB parsing and decryption
+- Animation timeline playback and parameter overrides
+- CPU-based model evaluation without OpenGL
+- Texture atlas processing and rendering
 
-## 目录
+A Python library for rendering E-mote models with OpenGL, featuring built-in PSB parsing, texture preprocessing,
+animation playback, and model evaluation.
 
-- [`emote/__init__.py`](emote/__init__.py)：公共导入入口，导出 `EmoteGL`、`EmoteModel`、`GLBase`、`Timeline` 等。
-- [`emote/asset/psb.py`](emote/asset/psb.py)：PSB v2/v3/v4 容器、LZ4/PSZ/MDF 外壳、XorShift128 头/体解密、v3/v4 头密钥恢复。
-- [`emote/asset/atlas.py`](emote/asset/atlas.py)：RGBA8 图集、图标切片、`ems`/`win` 通道顺序。
-- [`emote/asset/motion.py`](emote/asset/motion.py)：`Timeline` 数据结构、缓动关键帧采样、参数到局部帧映射、图层关键帧选择。
-- [`emote/asset/geometry.py`](emote/asset/geometry.py)：变换通道、2D 仿射、贝塞尔网格缓存与变形链、父网格合并、顶点变形。
-- [`emote/asset/mesh.py`](emote/asset/mesh.py)：`EmoteModel` 模型加载、运动树遍历、精灵收集、深度/优先级排序与公共几何求值接口。
-- [`emote/shader/shaders.py`](emote/shader/shaders.py)：顶点/片元着色器源码（`VERTEX_SHADER`、`FRAGMENT_SHADER`）。
-- [`emote/shader/gl_api.py`](emote/shader/gl_api.py)：`GLBase`，封装 OpenGL 3.3 的着色器编译、VAO/VBO、纹理上传、混合状态、视口/清屏和批次绘制。
-- [`emote/shader/emote_gl.py`](emote/shader/emote_gl.py)：`EmoteGL(GLBase)`，只负责 E-mote 的模型切换、时间轴、参数、视图适配和几何重建。
-- [`main.py`](main.py)：兼容入口，从 `emote` 导出公共 API；直接运行时只打印接入提示。
-- [`setup.py`](setup.py)：包元数据、核心依赖以及 `qt`、`tk`、`test` 安装附加项。
-- [`LICENSE`](LICENSE)：MIT License；[`.gitignore`](.gitignore) 忽略虚拟环境、缓存与构建产物。
-- [`tests/pyqt5_test.py`](tests/pyqt5_test.py)：PyQt5 适配控件 `PyQt5EmoteView`、`DemoWindow` 和 12 项自动化测试。
-- [`tests/tkinter_test.py`](tests/tkinter_test.py)：基于 `pyopengltk` 的 Tkinter OpenGL 适配控件、演示窗口和 `--smoke` 冒烟测试。
-- [`Resources/old`](Resources/old)：上一版完整包，保留作为对照。
-- [`Resources/models`](Resources/models)：本地模型目录（已被 `.gitignore` 忽略，不随仓库分发）。
+## Features
 
-## 安装与运行
+- **OpenGL Rendering** — Hardware-accelerated rendering using OpenGL 3.3 Core.
+- **PSB Support** — Built-in PSB parsing, decryption, and container decompression.
+- **Animation Playback** — Timeline selection, playback, seeking, speed control, and interpolation.
+- **Parameter Overrides** — Manually override animation parameters at runtime.
+- **Model Evaluation** — Evaluate model geometry and animation states without requiring OpenGL.
+- **Texture Processing** — Built-in atlas handling, texture preprocessing, and upload.
+- **GUI Integration** — Designed to work with PyQt5, Tkinter, and other OpenGL-compatible applications.
+
+## Requirements
+
+| Requirement      | Version / Specification                |
+|------------------|----------------------------------------|
+| Python           | 3.10 or higher                         |
+| GPU              | OpenGL 3.3 Core support                |
+| Graphics Driver  | A driver supporting OpenGL 3.3 Core    |
+| Operating System | Windows (primary development platform) |
+
+## Installation
+
+Clone or navigate to the project directory:
 
 ```powershell
-cd D:\Desktop\PyCharmProjects\Projects\GeMote
+cd D:\Desktop\PyCharmProjects\Projects\Emote-Py
+```
+
+Install the required dependencies:
+
+```powershell
 python -m pip install -r requirements.txt
 ```
 
-也可以把项目作为包安装：
+Install Emote-Py as an editable Python package:
 
 ```powershell
 python -m pip install -e .
+```
+
+To install the development and testing dependencies as well:
+
+```powershell
 python -m pip install -e ".[test]"
 ```
 
-`setup.py` 只打包 `emote` 包（包括 `emote.asset`、`emote.shader`）；`tests`、`Resources` 与旧版归档不进入安装包。核心依赖是 `numpy`、`PyOpenGL`、`lz4`；PyQt5 和 Tkinter 依赖分别通过 `qt`、`tk` 额外项安装。`Resources/` 已被 `.gitignore` 忽略，克隆仓库后请把模型放到 `Resources/models/`，或用 `EMOTE_MODELS_DIR`（测试）与 `EMOTE_TEST_MODEL`（单项测试模型）指定位置。
+## Quick Start
 
 ```python
 import emote
 
 gl = emote.EmoteGL()
-model = emote.EmoteModel(r"Resources\models\chara.psb")
+model = emote.EmoteModel(r"path/to/home")
 ```
 
-PyQt5 演示与测试入口（默认加载 `Resources\models\chara.psb`）：
+The `emote` package exports the following public APIs:
 
-```powershell
-python tests\pyqt5_test.py
-python tests\pyqt5_test.py --timeline 待機ループ00
-python tests\pyqt5_test.py --test
+| Category      | Public Names                         |
+|---------------|--------------------------------------|
+| OpenGL        | `EmoteGL`, `GLBase`                  |
+| Models        | `EmoteModel`, `EmoteModelError`      |
+| Animation     | `Timeline`                           |
+| Rendering     | `DrawItem`                           |
+| Textures      | `Atlas`, `AtlasCollection`           |
+| PSB Utilities | `ReadPsb`, `DecryptPsb`, `UnwrapPsb` |
+| PSB Parsing   | `PsbReader`                          |
+
+# OpenGL Rendering
+
+## EmoteGL Overview
+
+`EmoteGL` provides the main interface for rendering E-mote models.
+
+It assumes that the calling thread already has a current OpenGL 3.3 Core context (or a compatible context supporting
+GLSL 3.3 Core).
+
+All OpenGL operations, including `Initialize()`, `Draw()`, and `Release()`, must be executed within the lifetime of the
+associated OpenGL context.
+
+### Recommended Execution Order
+
+```text
+Initialize
+    ↓
+Resize
+    ↓
+LoadModel
+    ↓
+SetTimeline / PlayTimeline
+    ↓
+Advance
+    ↓
+Draw
+    ↓
+Release
 ```
 
-Tkinter 示例（同一套 `EmoteGL` 后端，Qt 代码零参与）：
-
-```powershell
-python tests\tkinter_test.py
-python tests\tkinter_test.py --timeline 待機ループ00
-python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
-```
-
-`--smoke` 会真实创建 Tk 窗口和 WGL 上下文，渲染约 1.5 秒后打印 `tkinter smoke OK ...` 并退出。普通窗口示例支持顶部下拉框选择时间轴、播放复选框、打开模型、滚轮缩放、左键拖动平移、双击复位。
-
-单独运行 `python main.py` 只打印接入提示，不会启动任何 UI 框架。
-
-## 直接使用 EmoteGL
-
-`EmoteGL` 假定调用方在当前线程拥有一个已 current 的 OpenGL 3.3 Core（或兼容 3.3 Core 着色器的 4.x 兼容）上下文。`Initialize()`、`Draw()`、`Release()` 会访问 OpenGL；其余方法只更新 CPU 状态，不要求上下文保持 current。
+### Minimal Rendering Example
 
 ```python
+import time
 from emote import EmoteGL
 
-# 以下调用放在已有 OpenGL 上下文的生命周期回调里
 gl = EmoteGL()
-gl.Initialize()                  # 当前上下文必须 current
+
+gl.Initialize()
 gl.Resize(width, height, dpr)
-gl.LoadModel("Resources/models/chara.psb")
 gl.SetBackground((24, 28, 38, 255))
 
-gl.SetTimeline("sample_00")      # 也接受时间轴下标，None 回到默认姿态
-gl.PlayTimeline("sample_00")     # 选择并从头播放
-gl.SeekTimeline(24.0)            # 跳到指定帧
-gl.SetParameter("head_UD", 30.0) # 手工参数覆盖
+gl.LoadModel(r"Resources\models\chara.psb")
+gl.SetTimeline("sample_00")
+gl.SeekTimeline(24.0)
+gl.SetParameter("head_UD", 30.0)
 
-# 宿主每帧渲染回调
-gl.Advance(dt_seconds)           # 连续插值推进时间轴；返回参数是否变化
-gl.Draw()                        # 设置 viewport、清屏、重建并提交本帧网格
+last = time.perf_counter()
 
-# 上下文销毁前
+
+def on_frame():
+    global last
+
+    now = time.perf_counter()
+    gl.Advance(now - last)
+    gl.Draw()
+    last = now
+
+
 gl.Release()
 ```
 
-`EmoteGL` 的公开接口来自自身与 `GLBase` 两层，公开方法使用大驼峰命名；属性若只有一个单词则全小写，多个单词使用大驼峰：
+`Draw()` automatically initializes OpenGL resources if they have not already been initialized.
 
-- `GLBase`：`Initialize()`、`Release()`、`Resize(width, height, dpr=1.0)`、`Draw()`、`SetBackground((r, g, b[, a]))`、`IsInitialized`、`VertexCount`、`DrawCalls`。
-- `EmoteGL`：`LoadModel(path)`、`ClearModel()`、`SetTimeline(index_or_label)`、`SeekTimeline(frame)`、`SetPlaying(bool)`、`SetSpeed(float)`、`PlayTimeline(index_or_label=None, restart=True)`、`Advance(seconds) -> bool`、`SetParameter(name, value)`、`ClearParameter()`、`FitView()`、`PanBy(dx, dy)`、`ZoomBy(factor)`、`Stats()`。
-- 只读属性：`model`、`timelines`、`timeline`、`TimelineIndex`、`TimelinePosition`、`IsPlaying`、`speed`、`LastEvaluationMS`；`Stats()` 返回 `(atlas_count, layer_count, vertex_count, last_evaluation_ms)`，未加载模型时返回 `None`，由 UI 层格式化显示。
-- 可覆盖类属性：`VERTEX_SHADER`、`FRAGMENT_SHADER`（在 `emote/shader/emote_gl.py` 里指向 `emote/shader/shaders.py`）。
+Geometry is rebuilt on demand using dirty flags and version tracking. Calling `Advance()` without changing the evaluated
+pose does not trigger unnecessary geometry reconstruction.
 
-扩展图形能力时继承 [`GLBase`](emote/shader/gl_api.py)，实现 `_rebuild_geometry()`、`_texture_token()`、`_texture_sources()` 即可复用整套着色器/纹理/缓冲绘制管线；`EmoteGL` 正是这么做的，自身没有 `Initialize`、`Draw`、`Release` 等 OpenGL 细节。
+## Lifecycle and Basic Rendering
 
-不启动窗口也可以拿资产求值结果：
+`GLBase` provides the following public methods. `EmoteGL` inherits all of them.
+
+| Method                                          | Description                                                                                                                 |
+|-------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------|
+| `Initialize()`                                  | Creates shader programs, VAOs, VBOs, and texture resources. Requires a current OpenGL context.                              |
+| `Resize(width, height, device_pixel_ratio=1.0)` | Updates the logical viewport size and device pixel ratio. The viewport and projection are updated during the next `Draw()`. |
+| `SetBackground(color)`                          | Sets the background color. Accepts RGB or RGBA tuples with component values in the `0..255` range.                          |
+| `Draw()`                                        | Renders one frame to the currently bound framebuffer.                                                                       |
+| `Release()`                                     | Releases textures, buffers, VAOs, and shader programs.                                                                      |
+
+## Model Management
+
+| Method            | Description                                                                                                                                       |
+|-------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
+| `LoadModel(path)` | Loads a `.psb` model, switches to its default pose, and resets the timeline, parameters, zoom, and translation. Returns an `EmoteModel` instance. |
+| `ClearModel()`    | Unloads the current model while preserving OpenGL resources. Subsequent draw calls only clear the framebuffer.                                    |
+| `Stats()`         | Returns `(atlas_count, layer_count, vertex_count, last_evaluation_ms)`, or `None` if no model is loaded.                                          |
+
+`LoadModel()` only rebuilds CPU-side geometry data. Textures are uploaded during the next `Draw()` call.
+
+Consequently, models can be loaded either before or after `Initialize()`, and can be switched at runtime.
+
+## Animation and Timelines
+
+`EmoteGL` supports timeline selection, playback, seeking, pausing, and playback speed control.
+
+### Timeline Methods
+
+| Method                                            | Description                                                                                                                                          |
+|---------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `SetTimeline(index_or_label)`                     | Selects a timeline by index or label and resets its position to frame 0. Passing `None` restores the default pose.                                   |
+| `SeekTimeline(frame)`                             | Moves to the specified frame. Negative values are clamped to 0. Looping timelines wrap within their loop range.                                      |
+| `PlayTimeline(index_or_label=None, restart=True)` | Selects and starts playing a timeline. If `None` is provided, the currently selected timeline is used.                                               |
+| `SetPlaying(playing)`                             | Pauses or resumes playback. Resuming a non-looping timeline at its end restarts it from the beginning.                                               |
+| `SetSpeed(speed)`                                 | Sets the playback speed multiplier. Negative values are clamped to 0.                                                                                |
+| `Advance(seconds)`                                | Advances the timeline according to elapsed real time. Internally converts seconds to frames at 60 FPS. Returns whether evaluated parameters changed. |
+
+### Timeline Evaluation
+
+Timeline keyframes represent transitions from the current value to the target value specified by the keyframe.
+
+A transition continues until the frame immediately preceding the next keyframe.
+
+The interpolation system also supports easing through an `easing` exponent.
+
+`Advance()` does not wait for a real-time 60 FPS timer. Instead, the application supplies the actual elapsed time
+between frames.
+
+Example:
+
+```python
+gl.PlayTimeline("待機ループ00", restart=True)
+gl.Advance(1.0 / 60.0)
+```
+
+This advances the animation by approximately one frame.
+
+## Manual Parameter Overrides
+
+Animation variables can be overridden manually using `SetParameter()`.
+
+These parameters correspond to E-mote variables and can be used to modify the evaluated pose without changing the
+original model file.
+
+```python
+gl.SetParameter("head_UD", 30.0)
+gl.SetParameter("face_eye_open", 20.0)
+
+gl.Draw()
+```
+
+To clear all manual overrides:
+
+```python
+gl.ClearParameter()
+```
+
+**Important:**
+
+- Manual overrides do not modify the original model file.
+- Overrides are not persisted.
+- Calling `LoadModel()` clears all manual overrides.
+
+## View Controls
+
+| Method           | Description                                                                                                            |
+|------------------|------------------------------------------------------------------------------------------------------------------------|
+| `FitView()`      | Fits the model to the viewport using its character bounds and resets zoom and translation.                             |
+| `PanBy(dx, dy)`  | Translates the view by the specified viewport pixel offsets.                                                           |
+| `ZoomBy(factor)` | Scales the view around the viewport center. The factor must be greater than 0. The supported zoom range is `0.1..8.0`. |
+
+## Public Properties
+
+### Model and Animation State
+
+| Property           | Type                 | Description                                                        |
+|--------------------|----------------------|--------------------------------------------------------------------|
+| `model`            | `EmoteModel \| None` | Currently loaded model.                                            |
+| `timelines`        | `list[Timeline]`     | All timelines available in the current model.                      |
+| `timeline`         | `Timeline \| None`   | Currently selected timeline.                                       |
+| `TimelineIndex`    | `int \| None`        | Index of the selected timeline. `None` indicates the default pose. |
+| `TimelinePosition` | `float`              | Current timeline position in frames.                               |
+| `IsPlaying`        | `bool`               | Whether timeline playback is active.                               |
+| `speed`            | `float`              | Playback speed multiplier. Readable and writable.                  |
+
+### Rendering State
+
+| Property           | Type    | Description                                                                |
+|--------------------|---------|----------------------------------------------------------------------------|
+| `LastEvaluationMS` | `float` | CPU time in milliseconds spent on the most recent geometry reconstruction. |
+| `IsInitialized`    | `bool`  | Whether OpenGL resources have been initialized.                            |
+| `VertexCount`      | `int`   | Number of currently buffered vertices.                                     |
+| `DrawCalls`        | `int`   | Number of currently buffered rendering batches.                            |
+
+**Naming conventions:**
+
+Public methods and multi-word properties use PascalCase. Single-word properties remain lowercase.
+
+Note that `TimelineIndex` is a property representing the currently selected timeline index.
+
+To look up a timeline index by its label, use:
+
+```python
+model.TimelineIndex("sample_00")
+```
+
+# GUI Integration
+
+## PyQt5 Integration
+
+`EmoteGL` can be integrated directly into a `QOpenGLWidget`.
+
+The host application only needs to forward the appropriate OpenGL lifecycle callbacks.
+
+The following example demonstrates a basic integration without mouse interaction or error handling:
+
+```python
+from PyQt5.QtWidgets import QOpenGLWidget
+from emote import EmoteGL
+
+
+class EmoteView(QOpenGLWidget):
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.gl = EmoteGL()
+
+    def initializeGL(self):
+        self.gl.Initialize()
+        self.gl.LoadModel(r"Resources\models\chara.psb")
+        self.gl.PlayTimeline("待機ループ00")
+
+    def resizeGL(self, width, height):
+        self.gl.Resize(width, height, self.devicePixelRatioF())
+
+    def paintGL(self):
+        self.gl.Draw()
+
+    def advanceFrame(self, seconds):
+        if self.gl.Advance(seconds):
+            self.update()
+
+    def closeEvent(self, event):
+        self.makeCurrent()
+        self.gl.Release()
+        self.doneCurrent()
+        super().closeEvent(event)
+```
+
+A complete PyQt5 integration, demonstration window, and 12 automated tests are available in:
+
+- [`tests/pyqt5_test.py`](tests/pyqt5_test.py)
+- [`tests/tkinter_test.py`](tests/tkinter_test.py)
+
+Both integrations exclusively use the public `EmoteGL` API. Neither directly manipulates shaders or VAOs.
+
+## Tkinter Integration
+
+A Tkinter integration is also provided:
+
+```powershell
+python tests\tkinter_test.py
+```
+
+See `tests/tkinter_test.py` for the complete implementation.
+
+# Asset-Only Usage
+
+OpenGL is not required if you only need to load, inspect, or evaluate model assets.
+
+`EmoteModel` provides a CPU-side interface for timeline evaluation, parameter computation, and geometry generation.
+
+## Loading and Evaluating a Model
 
 ```python
 from emote import EmoteModel
 
-model = EmoteModel(r"Resources\models\chara.psb")
-timeline = model.TimelineIndex("sample_00")
+model = EmoteModel(
+    r"Resources\models\chara.psb",
+    mesh_segments=None
+)
+
+index = model.TimelineIndex("sample_00")
+
+parameters = model.ComputeParameters(
+    index,
+    24.0,
+    {"head_UD": 30.0}
+)
+
 draws = model.Evaluate(
     0.0,
-    timeline_index=timeline,
+    timeline_index=index,
     timeline_frame=24.0,
-    parameters={"head_UD": 30.0},
+    parameters={"head_UD": 30.0}
 )
+
 for item in draws:
-    # item.vertices: (N, 4) float，列依次为模型坐标 x、y 与纹理坐标 u、v
-    print(item.label, item.icon_name, item.atlas_index, item.depth, item.opacity)
+    print(
+        item.label,
+        item.icon_name,
+        item.atlas_index,
+        item.opacity,
+        item.depth
+    )
+
+    print(item.vertices.shape)  # (N, 4): x, y, u, v
+
+bounds = model.UnscaledBounds(draws)
 ```
 
-## 时间轴与性能
+### Mesh Subdivision
 
-时间轴关键帧的语义是“从当前值过渡到本帧目标值”，持续到下一关键帧前一帧，而不是在关键帧处直接跳变。本实现现在按 WebEngine 的连续播放行为处理：
+The `mesh_segments` argument controls mesh subdivision.
 
-- 每帧关键帧在 `next_time - key_time - 1` 帧内插值，首段从 0 帧开始，`easing` 正负值分别映射为幂大于 1 或小于 1 的缓动。
-- 图层关键帧的 type 3 线性插值、type 2 离散跳转仍然保留。
-- 差分时间轴继续在手工参数之上叠加。
+| Value   | Behavior                                                           |
+|---------|--------------------------------------------------------------------|
+| `None`  | Automatically determines subdivision based on icon dimensions.     |
+| Integer | Uses a fixed number of subdivisions, clamped to the `1..32` range. |
 
-性能方面做了这些调整，避免动画抖动、跳帧：
+### DrawItem Data
 
-- 恒等网格变形器不再进入变形链，也不再为它做 Bezier 求值。
-- 网格细分数按图标尺寸自适应（小图 3 段、中图 4 段、大图 6 段），并缓存网格拓扑与纹理坐标。
-- 父网格合并、矩阵快速路径、标量解析与变形器求逆做了向量化/预计算。
-- `PyQt5EmoteView` 使用 `Qt.PreciseTimer`，状态文本最多每 0.25 秒刷新一次；Tkinter 帧使用 `pyopengltk` 的最小调度延迟。
-- 在测试机、760×860、`chara.psb` 的 `sample_全自動_test2` 循环播放中，预热后实测约 59 fps；`sample_00` 这类非循环时间轴播放完会自动停在末帧。
+`Evaluate()` returns a list of `DrawItem` instances sorted by depth and priority.
 
-没有实现的物理变量（头发、胸部、颤动等）仍不会自动摆动；它们只作为静态参数或手工 `SetParameter()` 生效。
+Each item's `vertices` array has the following structure:
 
-## 支持范围
+| Column | Description              |
+|--------|--------------------------|
+| `0`    | Model-space X coordinate |
+| `1`    | Model-space Y coordinate |
+| `2`    | Texture U coordinate     |
+| `3`    | Texture V coordinate     |
 
-- 原始 `PSB\0`，以及 LZ4、PSZ、MDF 包装模型；RGBA8 图集，`ems` 的 RGBA 字节序和 `win` 的 BGRA 字节序。
-- 递归子运动（type 3）；参数化变形的 `frameList`，type 3 关键帧插值，type 2 离散关键帧。
-- 平移/旋转/缩放/错切、继承掩码、子运动递归、`meshCombine` 父网格链、16 控制点双三次贝塞尔变形、按深度 Z 再按 `priority` 排序。
-- 时间轴的缓动连续插值、差分叠加、非循环末尾停止。
-- 普通 alpha 混合、线性过滤与 mipmap、高 DPI、自动适配、拖放模型、平移缩放。
+The resulting array has the shape `(N, 4)`.
 
-刻意不包含完整 E-mote 引擎：
+`UnscaledBounds(draws)` returns the model-space bounding box:
 
-- 物理演算（头发、胸部、颤动等自动参数），自动眨眼/眉毛曲线、口型同步、`transitionControl` 过渡、选择器表达式。
-- 模板/裁剪遮罩（type 12 的实际遮罩合成）、非普通混合模式、顶点调色、灰度/染色、全景等。
-- `meshSyncChildMask` 中的同步子变换、XZ 坐标模式、压缩纹理格式（DXT5/BC3、PNG 等）。
+```text
+(left, top, right, bottom)
+```
 
-默认姿态可以和原 WebEngine 运行时高精度对齐；部分时间轴动画因为缺少物理输出，头发、胸部等细节会略有差异。不支持的类型会显式报错。
+It returns `None` if no valid bounds can be calculated.
 
-## 验证
+## EmoteModel API
+
+| Method                                                                              | Description                                                                                             |
+|-------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|
+| `TimelineIndex(label=None)`                                                         | Returns the index of a timeline matching the specified label. Returns `None` when no label is provided. |
+| `ComputeParameters(timeline_index, timeline_frame, parameters=None)`                | Computes the effective parameter dictionary after applying timeline evaluation and manual overrides.    |
+| `Evaluate(base_frame, *, timeline_index=None, timeline_frame=0.0, parameters=None)` | Evaluates the model's layer hierarchy and returns an ordered list of `DrawItem` instances.              |
+| `UnscaledBounds(draws)`                                                             | Calculates the model-space bounding box of the evaluated draw items.                                    |
+
+## Timeline API
+
+`Timeline` also exposes methods for direct timeline evaluation:
+
+| Method / Property        | Description                                              |
+|--------------------------|----------------------------------------------------------|
+| `SampleTime(frame)`      | Samples the timeline at the specified frame.             |
+| `ParametersAt(frame)`    | Returns the parameters evaluated at the specified frame. |
+| `ApplyTo(target, frame)` | Applies the timeline state to the specified target.      |
+| `loops`                  | Indicates whether the timeline loops.                    |
+| `duration`               | Total timeline duration in frames.                       |
+
+# PSB Utilities
+
+The following PSB utilities are exported directly from the `emote` package.
+
+| Function                     | Description                              |
+|------------------------------|------------------------------------------|
+| `ReadPsb(path, key=None)`    | Reads and parses a PSB file.             |
+| `UnwrapPsb(data)`            | Unwraps supported PSB container formats. |
+| `DecryptPsb(data, key=None)` | Decrypts PSB data.                       |
+
+For lower-level parsing operations, use `PsbReader`:
+
+```python
+from emote import PsbReader
+
+reader = PsbReader(data)
+result = reader.Parse()
+```
+
+# Testing and Examples
+
+## Running Automated Tests
+
+Install the testing dependencies first:
+
+```powershell
+python -m pip install -e ".[test]"
+```
+
+Run the test suite:
 
 ```powershell
 python -m unittest tests.pyqt5_test -v
+```
+
+Alternatively, run the individual test scripts:
+
+```powershell
 python tests\pyqt5_test.py --test
+```
+
+```powershell
 python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 ```
 
-PyQt5 测试共 12 项，覆盖资产解析与全部时间轴几何、3 个模型加载、`PyQt5EmoteView` 的 OpenGL 渲染、时间轴定位/播放/结束、参数覆盖/清除、只用离屏 `QOpenGLContext` 直接调用 `EmoteGL` 的无控件渲染，以及架构检查：`main.py`、`emote/` 不得导入 PyQt/PySide，不得出现 Qt 控件符号，并确认 `EmoteGL` 继承 `GLBase` 且没有重新实现 `Initialize`、`Draw`、`Release`、`Resize`、`SetBackground`。
+## Running the PyQt5 Demo
 
-对拍数据：`chara.psb`、760×860 默认姿态与原 WebEngine 运行时 RGB 平均绝对差约 `0.74 / 255`，`98.6%` 像素最大通道差不超过 20。连续播放的时间轴参数已按逐帧实测的 WebEngine 数值对齐（如 `sample_00` 第 24 帧 `head_UD=8.5714`、第 48 帧 `9.4737`，`move_UD` 的缓动曲线也一致）。
+Launch the default demonstration window:
 
-## 实现要点
+```powershell
+python tests\pyqt5_test.py
+```
 
-PSB 的 `NUMBER_N1..N8` 必须按存储宽度做符号扩展，否则负坐标和角度范围会变成 65536 附近的大数。绘制顺序不是图层树顺序：先累加子变换的 `coord[2]` 得到深度 Z，同深度再按 `priority` 排序。`meshCombine` 合并父网格的 patch 后，要把被合并的父级从顶点变形链中移除，否则父级形变会被重复叠加。
+Launch with a specific timeline:
 
-模型资产使用时请遵守原模型与上游项目的许可。实现参考了 FreeMote 的数据结构、FreeMote-SDK 的 WebGL 运行时行为，以及 Serica 的 PSB/网格求值语义。
+```powershell
+python tests\pyqt5_test.py --timeline 待機ループ00
+```
 
-## 许可
+## Running the Tkinter Demo
 
-本项目代码采用 MIT License，详见 [LICENSE](LICENSE)。模型资产仍归其原作者所有。
+Launch the default demonstration window:
+
+```powershell
+python tests\tkinter_test.py
+```
+
+Launch with a specific timeline:
+
+```powershell
+python tests\tkinter_test.py --timeline 待機ループ00
+```
+
+### Test Assets
+
+Tests require a local E-mote model.
+
+By default, the test scripts look for:
+
+```text
+Resources/models/chara.psb
+```
+
+You can specify a different model directory or file using the following environment variables:
+
+| Environment Variable | Description                               |
+|----------------------|-------------------------------------------|
+| `EMOTE_MODELS_DIR`   | Overrides the model asset directory.      |
+| `EMOTE_TEST_MODEL`   | Specifies an alternative test model file. |
+
+**Model assets are not included in the Git repository.**
+
+# Supported Features and Limitations
+
+Emote-Py implements a subset of the E-mote runtime functionality. It is not a complete replacement for the official E-mote
+engine.
+
+## Supported Features
+
+| Category          | Supported Functionality                                                                              |
+|-------------------|------------------------------------------------------------------------------------------------------|
+| PSB Formats       | Raw `PSB\0`, LZ4 frames, PSZ, and MDF containers.                                                    |
+| Texture Formats   | RGBA8 atlases, `ems` RGBA byte order, and `win` BGRA byte order.                                     |
+| Layer Hierarchy   | Recursive sub-motions (`type 3`) and parameterized `frameList` evaluation.                           |
+| Keyframes         | Type 3 interpolated keyframes and type 2 discrete keyframes.                                         |
+| Transformations   | Translation, rotation, scaling, and skew.                                                            |
+| Inheritance       | Inheritance masks and `meshCombine` parent mesh chains.                                              |
+| Mesh Deformation  | Bicubic Bézier deformation using 16 control points.                                                  |
+| Rendering Order   | Depth and priority sorting.                                                                          |
+| Animation         | Timeline easing, differential timelines, and automatic stopping at the end of non-looping timelines. |
+| Texture Rendering | Standard alpha blending, linear filtering, and mipmaps.                                              |
+| Display           | High-DPI support and automatic viewport fitting.                                                     |
+| Interaction       | Model drag-and-drop, panning, and zooming.                                                           |
+
+## Unsupported Features
+
+The following functionality is not currently implemented:
+
+| Category             | Unsupported Functionality                                                             |
+|----------------------|---------------------------------------------------------------------------------------|
+| Physics              | Automatic physical simulation, including hair, breast, and secondary-motion dynamics. |
+| Automatic Animation  | Automatic blinking and lip synchronization.                                           |
+| Transitions          | `transitionControl`.                                                                  |
+| Expressions          | Selector expressions.                                                                 |
+| Masking              | Templates and clipping masks.                                                         |
+| Blending             | Non-standard blending modes.                                                          |
+| Color Processing     | Vertex coloring, grayscale effects, and color tinting.                                |
+| Rendering Modes      | Panorama rendering.                                                                   |
+| Mesh Synchronization | Synchronized child transformations in `meshSyncChildMask`.                            |
+| Coordinate Systems   | XZ coordinate mode.                                                                   |
+| Texture Compression  | Compressed texture formats such as DXT5/BC3 and PNG.                                  |
+
+### Physics and Dynamic Parameters
+
+Physical variables are not automatically simulated.
+
+They can only be assigned static values through `SetParameter()`.
+
+Unsupported model features and data types raise explicit errors rather than being silently ignored.
+
+# License
+
+The Emote-Py source code is licensed under the **MIT License**.
+
+See [`LICENSE`](LICENSE) for the full license text.
+
+Model assets are not covered by the project's MIT License. Their copyright and usage rights remain with their respective
+authors and original projects.
+
+Please ensure that you comply with the applicable licenses when using or distributing model assets.
