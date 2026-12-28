@@ -3,41 +3,27 @@ from __future__ import annotations
 import argparse
 import ast
 import os
-from pathlib import Path
 import sys
 import time
 import unittest
+from pathlib import Path
+
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from PyQt5.QtCore import QElapsedTimer, QPoint, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import (
-    QColor,
-    QImage,
-    QOffscreenSurface,
-    QOpenGLContext,
-    QOpenGLFramebufferObject,
-    QSurfaceFormat,
-)
-from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import (
-    QAction,
-    QApplication,
-    QCheckBox,
-    QComboBox,
-    QFileDialog,
-    QLabel,
-    QMainWindow,
-    QMessageBox,
-    QOpenGLWidget,
-    QToolBar,
-)
+MODELS_DIR = Path(os.environ.get("EMOTE_MODELS_DIR", ROOT / "Resources" / "models"))
 
-from asset import EmoteModel, EmoteModelError
-from main import MODELS_DIR, EmoteGL
+from PyQt5.QtCore import QElapsedTimer, QPoint, Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QColor, QImage, QOffscreenSurface, QOpenGLContext, QOpenGLFramebufferObject
+from PyQt5.QtGui import QSurfaceFormat
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QAction, QApplication, QCheckBox, QComboBox, QFileDialog, QLabel
+from PyQt5.QtWidgets import QMainWindow, QMessageBox, QOpenGLWidget, QToolBar
+
+from emote import EmoteGL, EmoteModel, EmoteModelError
 
 
 def _surface_format() -> QSurfaceFormat:
@@ -47,6 +33,15 @@ def _surface_format() -> QSurfaceFormat:
     fmt.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
     fmt.setSamples(4)
     return fmt
+
+
+def _format_stats(stats: tuple[int, int, int, float] | None) -> str:
+    """把 EmoteGL 返回的数值统计信息格式化为状态栏文本。"""
+    if stats is None:
+        return "未加载模型"
+
+    atlases, layers, vertices, evaluation = stats
+    return f"图集 {atlases}  ·  图层 {layers}  ·  顶点 {vertices:,}  ·  求值 {evaluation:.1f} ms"
 
 
 class PyQt5EmoteView(QOpenGLWidget):
@@ -82,7 +77,7 @@ class PyQt5EmoteView(QOpenGLWidget):
             self.load_model(model_path)
 
     def load_model(self, path: str | Path) -> EmoteModel:
-        model = self.gl.load_model(path)
+        model = self.gl.LoadModel(path)
         self._hint.hide()
         self.setCursor(Qt.OpenHandCursor)
         self._sync_timer()
@@ -92,7 +87,7 @@ class PyQt5EmoteView(QOpenGLWidget):
         return model
 
     def clear_model(self) -> None:
-        self.gl.clear_model()
+        self.gl.ClearModel()
         self._timer.stop()
         self._hint.show()
         self.setCursor(Qt.ArrowCursor)
@@ -100,42 +95,42 @@ class PyQt5EmoteView(QOpenGLWidget):
         self.update()
 
     def set_timeline(self, timeline: int | str | None) -> None:
-        self.gl.set_timeline(timeline)
+        self.gl.SetTimeline(timeline)
         self._sync_timer()
         self.update()
 
     def seek_timeline(self, frame: float) -> None:
-        self.gl.seek_timeline(frame)
+        self.gl.SeekTimeline(frame)
         self.update()
 
     def play_timeline(self, timeline: int | str | None = None, *, restart: bool = True) -> bool:
-        started = self.gl.play_timeline(timeline, restart=restart)
+        started = self.gl.PlayTimeline(timeline, restart=restart)
         self._sync_timer()
         self.update()
         return started
 
     def set_playing(self, playing: bool) -> None:
-        self.gl.set_playing(playing)
+        self.gl.SetPlaying(playing)
         self._sync_timer()
         self.update()
 
     def set_speed(self, speed: float) -> None:
-        self.gl.set_speed(speed)
+        self.gl.SetSpeed(speed)
 
     def set_variable(self, name: str, value: float) -> None:
-        self.gl.set_variable(name, value)
+        self.gl.SetParameter(name, value)
         self.update()
 
     def clear_variables(self) -> None:
-        self.gl.clear_variables()
+        self.gl.ClearParameter()
         self.update()
 
     def fit_view(self) -> None:
-        self.gl.fit_view()
+        self.gl.FitView()
         self.update()
 
     def set_background(self, color: QColor) -> None:
-        self.gl.set_background(color.getRgb())
+        self.gl.SetBackground(color.getRgb())
         self.update()
 
     def _emit_stats(self, force: bool = False) -> None:
@@ -143,14 +138,14 @@ class PyQt5EmoteView(QOpenGLWidget):
         if not force and now - self._last_stats_update < 0.25:
             return
         self._last_stats_update = now
-        text = self.gl.stats_text()
+        text = _format_stats(self.gl.Stats())
         if text != self._last_stats:
             self._last_stats = text
             self.statsChanged.emit(text)
 
     def _sync_timer(self) -> None:
         timeline = self.gl.timeline
-        active = self.gl.is_playing and timeline is not None and timeline.duration > 0
+        active = self.gl.IsPlaying and timeline is not None and timeline.duration > 0
         if active:
             self._clock.restart()
             if not self._timer.isActive():
@@ -161,10 +156,10 @@ class PyQt5EmoteView(QOpenGLWidget):
     def _on_tick(self) -> None:
         elapsed = self._clock.nsecsElapsed() / 1_000_000_000.0
         self._clock.restart()
-        changed = self.gl.advance(min(max(elapsed, 0.0), 0.1))
+        changed = self.gl.Advance(min(max(elapsed, 0.0), 0.1))
         if changed:
             self.update()
-        if not self.gl.is_playing and self._timer.isActive():
+        if not self.gl.IsPlaying and self._timer.isActive():
             self._timer.stop()
             self.playbackFinished.emit()
 
@@ -172,21 +167,21 @@ class PyQt5EmoteView(QOpenGLWidget):
         context = self.context()
         if context is not None:
             context.aboutToBeDestroyed.connect(self._release_gl)
-        self.gl.initialize()
+        self.gl.Initialize()
 
     def _release_gl(self) -> None:
         self.makeCurrent()
         try:
-            self.gl.release()
+            self.gl.Release()
         finally:
             self.doneCurrent()
 
     def resizeGL(self, width: int, height: int) -> None:
-        self.gl.resize(self.width(), self.height(), self.devicePixelRatioF())
+        self.gl.Resize(self.width(), self.height(), self.devicePixelRatioF())
         self._reposition_hint()
 
     def paintGL(self) -> None:
-        self.gl.draw()
+        self.gl.Draw()
         self._emit_stats()
 
     def _reposition_hint(self) -> None:
@@ -195,7 +190,7 @@ class PyQt5EmoteView(QOpenGLWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._reposition_hint()
-        self.gl.resize(self.width(), self.height(), self.devicePixelRatioF())
+        self.gl.Resize(self.width(), self.height(), self.devicePixelRatioF())
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton and self.gl.model is not None:
@@ -207,7 +202,7 @@ class PyQt5EmoteView(QOpenGLWidget):
         if self._drag_origin is not None:
             delta = event.pos() - self._drag_origin
             self._drag_origin = event.pos()
-            self.gl.pan_by(delta.x(), delta.y())
+            self.gl.PanBy(delta.x(), delta.y())
             self.update()
         super().mouseMoveEvent(event)
 
@@ -227,7 +222,7 @@ class PyQt5EmoteView(QOpenGLWidget):
         if self.gl.model is None:
             return
         steps = event.angleDelta().y() / 120.0
-        self.gl.zoom_by(1.12 ** steps)
+        self.gl.ZoomBy(1.12 ** steps)
         self.update()
         event.accept()
 
@@ -361,7 +356,9 @@ def _model_path() -> Path:
     for candidate in candidates:
         if candidate.is_file():
             return candidate
-    raise FileNotFoundError("未找到 Resources/models/chara.psb")
+    raise FileNotFoundError(
+        f"未找到测试模型 {MODELS_DIR / 'chara.psb'}；可设置 EMOTE_TEST_MODEL 或 EMOTE_MODELS_DIR"
+    )
 
 
 class AssetTests(unittest.TestCase):
@@ -370,27 +367,27 @@ class AssetTests(unittest.TestCase):
         cls.model = EmoteModel(_model_path())
 
     def test_default_pose(self) -> None:
-        draws = self.model.evaluate(0.0)
+        draws = self.model.Evaluate(0.0)
         self.assertEqual(len(draws), 34)
         self.assertTrue(np.isfinite(np.concatenate([item.vertices for item in draws])).all())
         self.assertEqual(draws[0].icon_name, "0072")
-        bounds = self.model.unscaled_bounds(draws)
+        bounds = self.model.UnscaledBounds(draws)
         self.assertAlmostEqual(bounds[0], -394.0, places=3)
         self.assertAlmostEqual(bounds[3], 1089.0, places=3)
 
     def test_timeline_keys_and_tilt(self) -> None:
-        index = self.model.timeline_index("sample_00")
-        at_24 = self.model.compute_variables(index, 24.0)
-        at_48 = self.model.compute_variables(index, 48.0)
+        index = self.model.TimelineIndex("sample_00")
+        at_24 = self.model.ComputeParameters(index, 24.0)
+        at_48 = self.model.ComputeParameters(index, 48.0)
         self.assertAlmostEqual(at_24["head_UD"], 8.571428, places=4)
         self.assertAlmostEqual(at_24["body_UD"], -8.571428, places=4)
         self.assertAlmostEqual(at_24["face_eye_open"], 5.714286, places=4)
         self.assertAlmostEqual(at_48["head_UD"], 9.473684, places=4)
         self.assertAlmostEqual(at_48["move_UD"], -1.6076, places=4)
         self.assertAlmostEqual(
-            self.model.compute_variables(index, 71.0)["move_UD"], -4.3611, places=4
+            self.model.ComputeParameters(index, 71.0)["move_UD"], -4.3611, places=4
         )
-        draws = self.model.evaluate(0.0, variables={"head_UD": 30.0})
+        draws = self.model.Evaluate(0.0, parameters={"head_UD": 30.0})
         self.assertEqual(len(draws), 34)
         self.assertTrue(all(np.isfinite(item.vertices).all() for item in draws))
 
@@ -398,7 +395,7 @@ class AssetTests(unittest.TestCase):
         for index, timeline in enumerate(self.model.timelines):
             with self.subTest(timeline=timeline.label):
                 for frame in (0.0, timeline.duration / 2.0, timeline.duration):
-                    draws = self.model.evaluate(
+                    draws = self.model.Evaluate(
                         0.0, timeline_index=index, timeline_frame=frame
                     )
                     self.assertTrue(draws)
@@ -408,7 +405,7 @@ class AssetTests(unittest.TestCase):
         for path in sorted(MODELS_DIR.glob("*.psb")):
             with self.subTest(model=path.name):
                 model = EmoteModel(path)
-                draws = model.evaluate(0.0)
+                draws = model.Evaluate(0.0)
                 self.assertTrue(draws)
                 self.assertTrue(all(np.isfinite(item.vertices).all() for item in draws))
 
@@ -417,8 +414,9 @@ class ArchitectureTests(unittest.TestCase):
     def test_core_does_not_import_ui_frameworks(self) -> None:
         core_files = [
             ROOT / "main.py",
-            *sorted((ROOT / "asset").glob("*.py")),
-            *sorted((ROOT / "shader").glob("*.py")),
+            ROOT / "emote" / "__init__.py",
+            *sorted((ROOT / "emote" / "asset").glob("*.py")),
+            *sorted((ROOT / "emote" / "shader").glob("*.py")),
         ]
         forbidden = ("PyQt", "PySide", "QOpenGLWidget", "QWidget", "QApplication")
         for path in core_files:
@@ -434,10 +432,10 @@ class ArchitectureTests(unittest.TestCase):
                 self.assertNotIn(token, source, f"{path} 不应依赖 UI 框架符号 {token}")
 
     def test_emote_gl_inherits_the_graphics_base(self) -> None:
-        from shader import EmoteGL, GLBase
+        from emote import EmoteGL, GLBase
 
         self.assertTrue(issubclass(EmoteGL, GLBase))
-        for name in ("initialize", "draw", "release", "resize", "set_background"):
+        for name in ("Initialize", "Draw", "Release", "Resize", "SetBackground"):
             self.assertIs(getattr(EmoteGL, name), getattr(GLBase, name))
 
 
@@ -496,8 +494,8 @@ class PyQt5ViewTests(unittest.TestCase):
         self.view.set_playing(False)
         self.view.load_model(_model_path())
         self.view.set_timeline(None)
-        self.view.gl.clear_variables()
-        self.view.gl.fit_view()
+        self.view.gl.ClearParameter()
+        self.view.gl.FitView()
         self.view.set_playing(False)
         self.view.update()
         QTest.qWait(40)
@@ -512,9 +510,9 @@ class PyQt5ViewTests(unittest.TestCase):
 
     def test_initialize_and_render_default_pose(self) -> None:
         image = self._grab()
-        self.assertTrue(self.view.gl.is_initialized)
-        self.assertEqual(self.view.gl.draw_calls, 34)
-        self.assertGreater(self.view.gl.vertex_count, 0)
+        self.assertTrue(self.view.gl.IsInitialized)
+        self.assertEqual(self.view.gl.DrawCalls, 34)
+        self.assertGreater(self.view.gl.VertexCount, 0)
         self.assertGreater(_content_fraction(image), 0.05)
         self.assertGreater(self.view.width(), 100)
 
@@ -523,7 +521,7 @@ class PyQt5ViewTests(unittest.TestCase):
         self.view.set_timeline("sample_00")
         self.view.seek_timeline(24.0)
         self.assertEqual(self.view.gl.timeline.label, "sample_00")
-        self.assertEqual(self.view.gl.timeline_pos, 24.0)
+        self.assertEqual(self.view.gl.TimelinePosition, 24.0)
         timeline_image = self._grab()
         self.assertGreater(_changed_fraction(default_image, timeline_image), 0.01)
         self.assertGreater(_content_fraction(timeline_image), 0.05)
@@ -533,19 +531,19 @@ class PyQt5ViewTests(unittest.TestCase):
         on_finished = lambda: finished.append(True)
         self.view.playbackFinished.connect(on_finished)
         self.view.play_timeline("sample_全自動_test2", restart=True)
-        self.assertTrue(self.view.gl.is_playing)
+        self.assertTrue(self.view.gl.IsPlaying)
         QTest.qWait(260)
-        self.assertGreater(self.view.gl.timeline_pos, 0.0)
+        self.assertGreater(self.view.gl.TimelinePosition, 0.0)
         self.view.set_playing(False)
-        position = self.view.gl.timeline_pos
+        position = self.view.gl.TimelinePosition
         QTest.qWait(80)
-        self.assertAlmostEqual(self.view.gl.timeline_pos, position)
+        self.assertAlmostEqual(self.view.gl.TimelinePosition, position)
 
         self.view.set_timeline("sample_00")
         self.view.seek_timeline(95.5)
         self.view.set_playing(True)
         QTest.qWait(180)
-        self.assertFalse(self.view.gl.is_playing)
+        self.assertFalse(self.view.gl.IsPlaying)
         self.assertTrue(finished)
         self.view.playbackFinished.disconnect(on_finished)
 
@@ -560,9 +558,9 @@ class PyQt5ViewTests(unittest.TestCase):
 
     def test_clear_model_restores_hint(self) -> None:
         self.view.clear_model()
-        self.assertEqual(self.view.gl.vertex_count, 0)
-        self.assertEqual(self.view.gl.draw_calls, 0)
-        self.assertTrue(self.view.gl.is_initialized)
+        self.assertEqual(self.view.gl.VertexCount, 0)
+        self.assertEqual(self.view.gl.DrawCalls, 0)
+        self.assertTrue(self.view.gl.IsInitialized)
         self.assertTrue(self.view._hint.isVisible())
         self.view.load_model(_model_path())
         self.assertFalse(self.view._hint.isVisible())
@@ -586,19 +584,19 @@ class RawOpenGLTests(unittest.TestCase):
         framebuffer.bind()
         gl = EmoteGL()
         try:
-            gl.initialize()
-            gl.resize(320, 360, 1.0)
-            gl.load_model(_model_path())
-            gl.set_playing(False)
-            gl.draw()
+            gl.Initialize()
+            gl.Resize(320, 360, 1.0)
+            gl.LoadModel(_model_path())
+            gl.SetPlaying(False)
+            gl.Draw()
             image = framebuffer.toImage()
-            self.assertTrue(gl.is_initialized)
-            self.assertEqual(gl.draw_calls, 34)
-            self.assertGreater(gl.vertex_count, 0)
+            self.assertTrue(gl.IsInitialized)
+            self.assertEqual(gl.DrawCalls, 34)
+            self.assertGreater(gl.VertexCount, 0)
             self.assertFalse(image.isNull())
             self.assertGreater(_content_fraction(image), 0.05)
         finally:
-            gl.release()
+            gl.Release()
             framebuffer.release()
             context.doneCurrent()
 
@@ -606,5 +604,6 @@ class RawOpenGLTests(unittest.TestCase):
 if __name__ == "__main__":
     if "--test" in sys.argv:
         sys.argv.remove("--test")
-        raise SystemExit(unittest.main(module=__name__, exit=False))
+        result = unittest.main(module=__name__, exit=False)
+        raise SystemExit(0 if result.result.wasSuccessful() else 1)
     raise SystemExit(demo_main())

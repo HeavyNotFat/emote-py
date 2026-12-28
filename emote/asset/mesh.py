@@ -7,39 +7,17 @@ from typing import Any
 import numpy as np
 
 from .atlas import Atlas, AtlasCollection, AtlasError, Icon
-from .geometry import (
-    _IDENTITY_PATCH,
-    _apply_transform,
-    _bezier_grid,
-    _blank_bounds,
-    _Bounds,
-    _combine_parent_meshes,
-    _deform_points,
-    _Deformer,
-    _grid_topology,
-    _layer_channels,
-    _LayerMesh,
-    _mesh_patch,
-    _Scope,
-    _Transform,
-)
-from .motion import (
-    EmoteModelError,
-    Timeline,
-    _field,
-    _flag,
-    _frame_icon,
-    _number,
-    _parameter_frame,
-    _select_frame,
-    _whole,
-)
-from .psb import PsbDocument, PsbError, read_psb
+from .geometry import _IDENTITY_PATCH, _apply_transform, _bezier_grid, _blank_bounds, _Bounds
+from .geometry import _combine_parent_meshes, _deform_points, _Deformer, _grid_topology
+from .geometry import _layer_channels, _LayerMesh, _mesh_patch, _Scope, _Transform
+from .motion import EmoteModelError, Timeline, _field, _flag, _frame_icon, _number, _parameter_frame
+from .motion import _select_frame, _whole
+from .psb import PsbDocument, PsbError, ReadPsb
 
 
 @dataclass(frozen=True)
 class DrawItem:
-    """Item attribute proctol"""
+    """单条绘制项，包含图集索引、顶点与排序信息。"""
     atlas_index: int
     vertices: np.ndarray
     opacity: float
@@ -49,30 +27,31 @@ class DrawItem:
 
 
 class EmoteModel:
-    """E-mote model with PSB metadata, timelines and layered mesh evaluation."""
-    def __init__(self, path: str | Path, *, mesh_segments: int | None = None) -> None:
-        """Read a PSB document and prepare metadata, atlases and timelines.
+    """E-mote 模型，负责 PSB 元数据、时间轴和分层网格求值。"""
 
-        :param path: .psb file path
-        :param mesh_segments: fixed subdivision count, or None for size-adaptive grids
-        :raises EmoteModelError: when the PSB or atlas data is not supported
+    def __init__(self, path: str | Path, *, mesh_segments: int | None = None) -> None:
         """
-        # Decode the container first; everything below reads its parsed root object.
+        读取 PSB 文档并准备元数据、图集和时间轴。
+        :param path: .psb 文件路径
+        :param mesh_segments: 固定细分数；None 使用按图标尺寸自适应
+        :raises EmoteModelError: PSB 或图集数据不受支持时抛出
+        """
+        # 先解析容器；后续步骤都基于解析出的根对象。
         self.path = Path(path)
         try:
-            self.document: PsbDocument = read_psb(self.path)
+            self.document: PsbDocument = ReadPsb(self.path)
         except (OSError, PsbError) as exc:
             raise EmoteModelError(f"cannot read PSB: {exc}") from exc
 
         self._root = self.document.root
         self.spec = self.document.spec
 
-        # None keeps the adaptive grid; a fixed value is clamped to the supported range.
+        # None 表示自适应网格；固定值会限制在支持范围内。
         self.mesh_segments = (
             None if mesh_segments is None else max(1, min(32, int(mesh_segments)))
         )
 
-        # Atlas and texture-coordinate caches are shared by all layers of this model.
+        # 图集和纹理坐标缓存由该模型的所有图层共享。
         try:
             self._atlas_collection = AtlasCollection(self.document)
         except AtlasError as exc:
@@ -81,7 +60,7 @@ class EmoteModel:
         self.atlases: list[Atlas] = self._atlas_collection.atlases
         self._texcoord_cache: dict[tuple[int, str, int], np.ndarray] = {}
 
-        # Resolve the default character and motion, with a fallback for minimal models.
+        # 解析默认角色与运动；最小模型会回退到第一个条目。
         metadata = self._root.get("metadata")
         if not isinstance(metadata, dict):
             raise EmoteModelError("PSB is missing E-mote metadata")
@@ -109,60 +88,44 @@ class EmoteModel:
         self.base_chara: str = base_chara
         self.base_motion: str = base_motion
 
-        # Flatten timelineControl into Timeline instances and per-channel key lists.
+        # 将 timelineControl 整理为 Timeline 实例和逐通道关键帧列表。
         self.timelines: list[Timeline] = []
         for entry in metadata.get("timelineControl") or []:
-            if not isinstance(entry, dict) or not isinstance(entry.get("label"), str):
-                continue
+            if not isinstance(entry, dict) or not isinstance(entry.get("label"), str): continue
 
             tracks: dict[str, list[tuple[float, float, int, float]]] = {}
             track_ends: dict[str, float] = {}
             end_frame = 0.0
-            for variable in entry.get("variableList") or []:
-                if not isinstance(variable, dict) or not isinstance(variable.get("label"), str):
-                    continue
+            # PSB 元数据中的字段名仍是 variableList，这里同时兼容 parameterList。
+            for parameter in entry.get("parameterList") or entry.get("variableList") or []:
+                if not isinstance(parameter, dict) or not isinstance(parameter.get("label"), str): continue
                 values = []
                 track_end = 0.0
 
-                for key in variable.get("frameList") or []:
-                    if not isinstance(key, dict):
-                        continue
+                for key in parameter.get("frameList") or []:
+                    if not isinstance(key, dict): continue
+
                     end_frame = max(end_frame, _number(key.get("time"), 0.0))
                     track_end = max(track_end, _number(key.get("time"), 0.0))
                     content = key.get("content")
 
-                    if isinstance(content, dict):
-                        values.append(
-                            (
-                                _number(key.get("time"), 0.0),
-                                _number(content.get("value"), 0.0),
-                                _whole(key.get("type"), 0),
-                                _number(content.get("easing"), 0.0),
-                            )
-                        )
+                    if not isinstance(content, dict): continue
+                    values.append((_number(key.get("time"), 0.0), _number(content.get("value"), 0.0),
+                                   _whole(key.get("type"), 0), _number(content.get("easing"), 0.0)))
 
-                if values:
-                    tracks[variable["label"]] = values
-                    track_ends[variable["label"]] = track_end
+                if not values: continue
+                tracks[parameter["label"]] = values
+                track_ends[parameter["label"]] = track_end
 
-            self.timelines.append(
-                Timeline(
-                    entry["label"],
-                    _number(entry.get("lastTime"), 0.0),
-                    _number(entry.get("loopBegin"), 0.0),
-                    _number(entry.get("loopEnd"), 0.0),
-                    _flag(entry.get("diff")),
-                    tracks,
-                    end_frame,
-                    track_ends,
-                )
-            )
+            self.timelines.append(Timeline(entry["label"],
+                    _number(entry.get("lastTime"), 0.0), _number(entry.get("loopBegin"), 0.0), _number(entry.get("loopEnd"), 0.0),
+                    _flag(entry.get("diff")), tracks, end_frame, track_ends))
 
         self.chara_bounds = self._read_chara_bounds()
 
     def _read_chara_bounds(self) -> tuple[float, float, float, float] | None:
-        """Return character bounds from the profile or screen size metadata."""
-        # Prefer the authored profile marker, then fall back to the screen rectangle.
+        """从角色配置或屏幕尺寸读取角色边界。"""
+        # 优先使用角色配置中的标记，否则回退到屏幕矩形。
         profile = self.metadata.get("charaProfile")
         if isinstance(profile, dict):
             marker = profile.get("pixelMarker")
@@ -181,7 +144,7 @@ class EmoteModel:
         return None
 
     def _find_motion(self, chara: str, name: str) -> dict[str, Any] | None:
-        """Find a motion dictionary by character and motion name."""
+        """按角色名和运动名查找运动字典。"""
         actor = self.objects.get(chara)
         if not isinstance(actor, dict):
             return None
@@ -194,15 +157,15 @@ class EmoteModel:
         return motion if isinstance(motion, dict) else None
 
     def _find_icon(self, source: str, name: str) -> tuple[int, Icon] | None:
-        """Find an icon slice through the atlas collection."""
-        return self._atlas_collection.find(source, name)
+        """通过图集集合查找图标切片。"""
+        return self._atlas_collection.Find(source, name)
 
-    def timeline_index(self, label: str | None) -> int | None:
-        """Return the index for a timeline label.
+    def TimelineIndex(self, label: str | None) -> int | None:
+        """返回时间轴标签对应的索引。
 
-        :param label: timeline label or None
-        :returns: timeline index, or None for the default pose
-        :raises EmoteModelError: when the label does not exist
+        :param label: 时间轴标签或 None
+        :returns: 时间轴索引；None 表示默认姿态
+        :raises EmoteModelError: 标签不存在时抛出
         """
         if label is None:
             return None
@@ -213,66 +176,58 @@ class EmoteModel:
 
         raise EmoteModelError(f"timeline not found: {label}")
 
-    def compute_variables(
+    def ComputeParameters(
         self,
         timeline_index: int | None,
         timeline_frame: float,
-        variables: dict[str, float] | None = None,
+        parameters: dict[str, float] | None = None,
     ) -> dict[str, float]:
-        """Return effective variables for a timeline frame plus manual overrides.
+        """计算时间轴帧与手工覆盖后的生效参数。
 
-        :param timeline_index: timeline index or None
-        :param timeline_frame: timeline frame
-        :param variables: manual variable overrides
-        :returns: effective variable dictionary
+        :param timeline_index: 时间轴索引或 None
+        :param timeline_frame: 时间轴帧
+        :param parameters: 手工参数覆盖
+        :returns: 生效参数字典
         """
-        result = {str(name): float(value) for name, value in (variables or {}).items()}
+        result = {str(name): float(value) for name, value in (parameters or {}).items()}
         if timeline_index is not None:
             timeline = self.timelines[timeline_index]
-            timeline.apply_to(result, timeline_frame)
+            timeline.ApplyTo(result, timeline_frame)
 
         return result
 
-    def evaluate(
-        self,
-        base_frame: float,
-        *,
+    def Evaluate(self, base_frame: float, *,
         timeline_index: int | None = None,
         timeline_frame: float = 0.0,
-        variables: dict[str, float] | None = None,
-    ) -> list[DrawItem]:
-        """Evaluate the layer tree at a frame.
+        parameters: dict[str, float] | None = None) -> list[DrawItem]:
+        """对指定帧的图层树求值。
 
-        :param base_frame: frame for non-timeline motions
-        :param timeline_index: timeline index or None
-        :param timeline_frame: timeline frame
-        :param variables: manual variable overrides
-        :returns: draw items sorted by depth and priority
+        :param base_frame: 非时间轴运动的帧
+        :param timeline_index: 时间轴索引或 None
+        :param timeline_frame: 时间轴帧
+        :param parameters: 手工参数覆盖
+        :returns: 按深度和优先级排序的绘制项
         """
-        pose_variables = self.compute_variables(timeline_index, timeline_frame, variables)
+        pose_parameters = self.ComputeParameters(timeline_index, timeline_frame, parameters)
         draws: list[DrawItem] = []
         priorities: list[int] = []
 
-        # Walk the base motion once; children and sprites append into the shared lists.
+        # 只遍历一次基础运动；子运动和精灵会追加到共享列表。
         self._visit_motion(
-            self.base_chara,
-            self.base_motion,
+            self.base_chara, self.base_motion,
             base_frame,
             _Transform(),
             None,
-            pose_variables,
-            draws,
-            priorities,
-            0,
+            pose_parameters, draws, priorities, 0,
         )
 
-        # Depth is the primary key; priority is only a tie breaker inside the same depth.
+        # 深度是第一排序键；优先级只在同一深度内生效。
         order = sorted(range(len(draws)), key=lambda index: (draws[index].depth, priorities[index]))
         return [draws[index] for index in order]
 
     @staticmethod
     def _count_layers(layers: list[dict[str, Any]]) -> int:
-        """Count layers recursively, including all child layers."""
+        """递归统计所有子图层数量。"""
         total = 0
         for layer in layers:
             total += 1 + EmoteModel._count_layers(layer.get("children") or [])
@@ -280,11 +235,11 @@ class EmoteModel:
 
     @staticmethod
     def _priority_at(motion: dict[str, Any], frame: float) -> list[int] | None:
-        """Return the active layer priority list at the frame.
+        """返回当前帧生效的图层优先级列表。
 
-        :param motion: motion containing the priority curve
-        :param frame: motion frame
-        :returns: priority list, or None when no curve applies
+        :param motion: 包含优先级曲线的运动
+        :param frame: 运动帧
+        :returns: 优先级列表；没有曲线生效时返回 None
         """
         content = None
         for key in motion.get("priority") or []:
@@ -306,22 +261,22 @@ class EmoteModel:
         frame: float,
         parent: _Transform,
         parent_mesh: _LayerMesh | None,
-        variables: dict[str, float],
+        parameters: dict[str, float],
         draws: list[DrawItem],
         priorities: list[int],
         depth: int,
     ) -> None:
-        """Visit a motion and its layers, then apply priority reordering.
+        """访问运动及其图层，再按优先级重排。
 
-        :param chara: character name
-        :param name: motion name
-        :param frame: motion frame
-        :param parent: parent transform
-        :param parent_mesh: parent mesh state or None
-        :param variables: effective E-mote variables
-        :param draws: draw list to append to
-        :param priorities: priority list to update
-        :param depth: recursive motion depth
+        :param chara: 角色名
+        :param name: 运动名
+        :param frame: 运动帧
+        :param parent: 父变换
+        :param parent_mesh: 父网格状态或 None
+        :param parameters: 生效的 E-mote 参数
+        :param draws: 追加绘制项的列表
+        :param priorities: 更新的优先级列表
+        :param depth: 递归运动深度
         """
         if depth > 48:
             raise EmoteModelError("motion recursion is too deep")
@@ -330,10 +285,10 @@ class EmoteModel:
         if motion is None:
             raise EmoteModelError(f"child motion not found: {chara}/{name}")
 
-        frame = _parameter_frame(motion, motion, variables, frame)
+        frame = _parameter_frame(motion, motion, parameters, frame)
         layers = [layer for layer in (motion.get("layer") or []) if isinstance(layer, dict)]
 
-        # A priority curve only matters when it differs from the natural reverse draw order.
+        # 优先级曲线与自然倒序不同时才有意义。
         priority = EmoteModel._priority_at(motion, frame)
         layer_count = EmoteModel._count_layers(layers)
         natural = list(range(layer_count - 1, -1, -1))
@@ -342,13 +297,13 @@ class EmoteModel:
 
         for layer in layers:
             self._visit_layer(
-                layer, motion, frame, parent, parent_mesh, variables, draws, priorities, scope, depth
+                layer, motion, frame, parent, parent_mesh, parameters, draws, priorities, scope, depth
             )
 
         if scope.reorder and priority is not None:
             valid = len(scope.groups) == len(priority) and sorted(priority) == list(range(len(priority)))
             if valid:
-                # Re-rank the draws of each group, walking groups in reversed priority order.
+                # 按优先级倒序依次重排各图层的绘制范围。
                 reordered: list[int] = []
                 for layer_index in reversed(priority):
                     lo, hi = scope.groups[layer_index]
@@ -364,39 +319,39 @@ class EmoteModel:
         frame: float,
         parent: _Transform,
         parent_mesh: _LayerMesh | None,
-        variables: dict[str, float],
+        parameters: dict[str, float],
         draws: list[DrawItem],
         priorities: list[int],
         scope: _Scope,
         depth: int,
     ) -> None:
-        """Visit one layer and recurse into its sprite, child motion and children.
+        """访问一个图层并递归处理精灵、子运动和子图层。
 
-        :param layer: layer record
-        :param motion: motion containing the layer
-        :param frame: motion frame
-        :param parent: parent transform
-        :param parent_mesh: parent mesh state or None
-        :param variables: effective E-mote variables
-        :param draws: draw list to append to
-        :param priorities: priority list to update
-        :param scope: layer visit bookkeeping
-        :param depth: recursive layer depth
+        :param layer: 图层记录
+        :param motion: 图层所属运动
+        :param frame: 运动帧
+        :param parent: 父变换
+        :param parent_mesh: 父网格状态或 None
+        :param parameters: 生效的 E-mote 参数
+        :param draws: 追加绘制项的列表
+        :param priorities: 更新的优先级列表
+        :param scope: 图层访问记录
+        :param depth: 递归图层深度
         """
         if depth > 48:
             raise EmoteModelError("layer nesting is too deep")
 
         group_index = len(scope.groups)
         scope.groups.append([len(draws), len(draws)])
-        pair = _select_frame(layer, motion, variables, frame)
+        pair = _select_frame(layer, motion, parameters, frame)
 
         if pair is None:
-            # No active key here, but children still inherit the same transform and mesh state.
+            # 当前没有生效的关键帧，但子图层仍继承相同的变换和网格状态。
             for child in layer.get("children") or []:
                 if isinstance(child, dict):
                     self._visit_layer(
                         child, motion, frame, parent, parent_mesh,
-                        variables, draws, priorities, scope, depth + 1,
+                        parameters, draws, priorities, scope, depth + 1,
                     )
             return
 
@@ -409,10 +364,10 @@ class EmoteModel:
         current = _apply_transform(parent, layer, inheritance, position, local_opacity, own_channels)
         layer_type = _whole(layer.get("type"), 0)
 
-        # Some layers let children inherit the parent's transform instead of this layer's.
+        # 部分图层让子图层继承父级变换，而不是使用当前图层的变换。
         child_parent = ancestor if inheritance & 0x00400000 else current
 
-        # Mesh state is constructed before the sprite call so children can reuse it.
+        # 先构造网格状态，供精灵收集及后续子图层复用。
         mesh_layer = _LayerMesh(
             direct_parent=parent_mesh,
             inherited=parent_mesh.child_chain() if parent_mesh is not None else None,
@@ -425,40 +380,32 @@ class EmoteModel:
         )
 
         if layer_type in (0, 12):
-            # Type 12 contributes mesh state only; type 0 also emits a draw item.
+            # type 12 只参与网格状态；type 0 还会生成绘制项。
             self._collect_sprite(
                 layer, pair, current, mesh_layer, draws, priorities, emit_draw=layer_type == 0
             )
 
         if layer_type == 3:
-            # Child motions are stored as an icon reference plus an optional frame offset.
+            # 子运动以图标引用保存，并带有可选的帧偏移。
             content = pair[0]
             child = content.get("motion")
             time_offset = _number(child.get("timeOffset"), 0.0) if isinstance(child, dict) else 0.0
             source, icon = _frame_icon(pair)
             if source and icon:
-                self._visit_motion(
-                    source, icon, time_offset, child_parent, mesh_layer,
-                    variables, draws, priorities, depth + 1,
-                )
+                self._visit_motion(source, icon, time_offset, child_parent, mesh_layer, parameters, draws, priorities, depth + 1)
         elif layer_type not in (0, 1, 2, 5, 12):
             raise EmoteModelError(f"unsupported layer type: {layer_type}")
 
         if mesh_layer.link is None and mesh_layer.rigid_to_parent:
-            # A rigid boundary without a Bezier patch still needs a sentinel deformer.
-            mesh_layer.link = _Deformer(
-                _Transform(), _Bounds(1.0, 1.0, 0.0, 0.0), _IDENTITY_PATCH,
-                parent=mesh_layer.inherited, active=False, rigid_to_parent=True,
-            )
+            # 没有贝塞尔曲面片的刚性边界仍需要一个哨兵变形器。
+            mesh_layer.link = _Deformer(_Transform(), _Bounds(1.0, 1.0, 0.0, 0.0), _IDENTITY_PATCH,
+                                        parent=mesh_layer.inherited, active=False, rigid_to_parent=True)
 
         scope.groups[group_index][1] = len(draws)
 
         for child in layer.get("children") or []:
-            if isinstance(child, dict):
-                self._visit_layer(
-                    child, motion, frame, child_parent, mesh_layer,
-                    variables, draws, priorities, scope, depth + 1,
-                )
+            if not isinstance(child, dict): continue
+            self._visit_layer(child, motion, frame, child_parent, mesh_layer, parameters, draws, priorities, scope, depth + 1)
 
     def _collect_sprite(
         self,
@@ -471,21 +418,21 @@ class EmoteModel:
         *,
         emit_draw: bool,
     ) -> None:
-        """Update mesh state and append draw items for one sprite layer.
+        """更新网格状态并为单个精灵图层追加绘制项。
 
-        :param layer: layer record
-        :param pair: selected layer frame pair
-        :param transform: world transform in layer space
-        :param mesh_layer: mesh state shared with children
-        :param draws: draw list to append to
-        :param priorities: priority list to update
-        :param emit_draw: whether this layer contributes a visible sprite
+        :param layer: 图层记录
+        :param pair: 选中的图层帧对
+        :param transform: 世界变换
+        :param mesh_layer: 与子图层共享的网格状态
+        :param draws: 追加绘制项的列表
+        :param priorities: 更新的优先级列表
+        :param emit_draw: 该图层是否生成可见的绘制项
         """
         source, icon_name = _frame_icon(pair)
         if not source or not icon_name:
             return
 
-        # Read the mesh patch and mesh flags for this frame pair.
+        # 读取该帧对的网格曲面片和网格标志。
         patch = _mesh_patch(pair)
         mesh_type = _whole(layer.get("meshTransform"), 0)
         flags = _whole(layer.get("meshSyncChildMask"), 0)
@@ -493,7 +440,7 @@ class EmoteModel:
         icon: Icon | None = None
         bounds: _Bounds | None = None
 
-        # Resolve the atlas icon, or parse a blank layout descriptor for mesh-only layers.
+        # 解析图集图标；仅网格图层则解析空白布局描述。
         if source == "blank":
             if patch is not None:
                 bounds = _blank_bounds(icon_name)
@@ -507,7 +454,7 @@ class EmoteModel:
         if bounds is None:
             return
 
-        # ox/oy shift the frame bounds without changing the icon size.
+        # ox/oy 调整帧边界，不改变图标尺寸。
         bounds = _Bounds(
             bounds.width,
             bounds.height,
@@ -515,7 +462,7 @@ class EmoteModel:
             bounds.origin_y + _field(pair, "oy", 0.0),
         )
 
-        # Only layers with a patch, meshTransform=1, child sync bit and visible opacity deform children.
+        # 只有带曲面片、meshTransform=1、子同步位且透明度可见的图层才会变形子级。
         mesh_layer.active = bool(patch is not None and mesh_type == 1 and flags & 8 and transform.opacity > 0)
         placed_patch = patch
         raw_effect = patch is not None and float(np.max(np.abs(patch - _IDENTITY_PATCH))) > 1e-5
@@ -530,13 +477,13 @@ class EmoteModel:
                 placed_patch = patch
 
             if float(np.max(np.abs(placed_patch - _IDENTITY_PATCH))) <= 1e-5:
-                # Identity meshes skip the deformer chain and avoid pointless Bezier work each frame.
+                # 恒等网格跳过变形链，避免每帧做无意义的贝塞尔求值。
                 mesh_layer.active = False
                 mesh_layer.normalized = None
                 mesh_layer.inherited = previous_inherited
                 placed_patch = patch
             else:
-                # Convert normalized patch control points to world space.
+                # 把归一化曲面片控制点转换到世界坐标。
                 control = placed_patch.reshape(16, 2)
                 local_x = control[:, 0] * bounds.width - bounds.origin_x
                 local_y = control[:, 1] * bounds.height - bounds.origin_y
@@ -555,8 +502,8 @@ class EmoteModel:
         if not emit_draw or icon is None or atlas_index < 0 or transform.opacity <= 0:
             return
 
-        # A draw is bent when it owns a deform or when an inherited deform is active.
-        # With no deform at all a single quad is enough.
+        # 图层自身有变形或继承了活跃变形时，绘制需要细分。
+        # 完全没有变形时一个四边形就足够。
         bent = mesh_type == 1 and (mesh_layer.active or raw_effect)
         if bent or mesh_layer.inherited is not None:
             if self.mesh_segments is not None:
@@ -580,7 +527,7 @@ class EmoteModel:
         world_x = transform.x + transform.a * local_x + transform.c * local_y
         world_y = transform.y + transform.b * local_x + transform.d * local_y
 
-        # World-space grid points are then deformed by the inherited deformer chain.
+        # 世界坐标网格点随后经过继承的变形链。
         points = np.ascontiguousarray(
             np.stack((world_x.reshape(-1), world_y.reshape(-1)), axis=-1), dtype=np.float64
         )
@@ -588,7 +535,7 @@ class EmoteModel:
         world_x = points[:, 0].reshape(segments + 1, segments + 1)
         world_y = points[:, 1].reshape(segments + 1, segments + 1)
 
-        # UV arrays depend only on the atlas slot, icon and resolved segment count.
+        # UV 数组只取决于图集页、图标和解析出的细分数。
         atlas = self.atlases[atlas_index]
         texcoord_key = (atlas_index, icon_name, segments)
         tex_coords = self._texcoord_cache.get(texcoord_key)
@@ -602,7 +549,7 @@ class EmoteModel:
             )
             self._texcoord_cache[texcoord_key] = tex_coords
 
-        # Final GPU layout: interleaved x, y, u, v ordered by triangle index.
+        # 最终 GPU 布局：按三角形索引排列的交错 x、y、u、v。
         vertices = np.empty((len(points), 4), dtype=np.float64)
         vertices[:, 0] = world_x.reshape(-1)
         vertices[:, 1] = world_y.reshape(-1)
@@ -622,11 +569,11 @@ class EmoteModel:
         priorities.append(len(priorities))
 
     @staticmethod
-    def unscaled_bounds(draws: list[DrawItem]) -> tuple[float, float, float, float] | None:
-        """Return model-space bounds for a draw list.
+    def UnscaledBounds(draws: list[DrawItem]) -> tuple[float, float, float, float] | None:
+        """返回绘制列表的模型空间边界。
 
-        :param draws: evaluated draw items
-        :returns: (left, top, right, bottom), or None when empty
+        :param draws: 已求值的绘制项
+        :returns: (left, top, right, bottom)；空列表返回 None
         """
         if not draws:
             return None

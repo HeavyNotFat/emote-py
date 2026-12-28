@@ -3,21 +3,14 @@ from __future__ import annotations
 from .atlas import Atlas, AtlasCollection, AtlasError, Icon
 from .mesh import DrawItem, EmoteModel
 from .motion import EmoteModelError, Timeline
-from .psb import (
-    PsbDocument,
-    PsbError,
-    PsbHeader,
-    PsbReader,
-    PsbResourceRef,
-    decrypt_psb,
-    read_psb,
-    unwrap_psb,
-)
+from .psb import DecryptPsb, PsbDocument, PsbError, PsbHeader, PsbReader, PsbResourceRef, ReadPsb
+from .psb import UnwrapPsb
 
 __all__ = [
     "Atlas",
     "AtlasCollection",
     "AtlasError",
+    "DecryptPsb",
     "DrawItem",
     "EmoteModel",
     "EmoteModelError",
@@ -27,8 +20,7 @@ __all__ = [
     "PsbHeader",
     "PsbReader",
     "PsbResourceRef",
+    "ReadPsb",
     "Timeline",
-    "decrypt_psb",
-    "read_psb",
-    "unwrap_psb",
+    "UnwrapPsb",
 ]

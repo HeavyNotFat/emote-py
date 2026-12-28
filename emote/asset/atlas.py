@@ -9,12 +9,12 @@ from .psb import PsbDocument, PsbResourceRef
 
 
 class AtlasError(ValueError):
-    """Raised when an atlas image or icon entry is invalid."""
+    """图集图像或图标条目无效时抛出。"""
 
 
 @dataclass(frozen=True)
 class Icon:
-    """Icon attribute proctol"""
+    """图标切片及其原点。"""
     left: float
     top: float
     width: float
@@ -25,7 +25,7 @@ class Icon:
 
 @dataclass
 class Atlas:
-    """Atlas attribute proctol"""
+    """RGBA8 图集及其图标切片。"""
     name: str
     width: int
     height: int
@@ -34,26 +34,26 @@ class Atlas:
 
 
 def _number(value: Any, default: float = 0.0) -> float:
-    """Read a PSB numeric field as float."""
+    """把 PSB 数值字段读取为浮点数。"""
     if isinstance(value, (int, float)):
         return float(value)
     return default
 
 
 def _whole(value: Any, default: int = 0) -> int:
-    """Read a PSB numeric field as int."""
+    """把 PSB 数值字段读取为整数。"""
     if isinstance(value, (int, float)):
         return int(value)
     return default
 
 
 class AtlasCollection:
-    """Save the RGBA8 atlas and slice indices according to the PSB source/icon structure."""
+    """按 PSB 的 source/icon 结构保存 RGBA8 图集和图标索引。"""
 
     def __init__(self, document: PsbDocument) -> None:
-        """Create an empty collection and load the atlas sources.
+        """创建空集合并加载图集数据源。
 
-        :param document: parsed PSB document
+        :param document: 已解析的 PSB 文档
         """
         self.atlases: list[Atlas] = []
         self._source_to_atlas: dict[str, int] = {}
@@ -61,17 +61,17 @@ class AtlasCollection:
         self._load(document)
 
     def _load(self, document: PsbDocument) -> None:
-        """Load RGBA8 pixels and icon slices from the document sources.
+        """从文档的 source 中读取 RGBA8 像素和图标切片。
 
-        :param document: parsed PSB document
-        :raises AtlasError: when no supported RGBA8 image collection exists
+        :param document: 已解析的 PSB 文档
+        :raises AtlasError: 没有可用的 RGBA8 图集时抛出
         """
         sources = document.root.get("source")
         if not isinstance(sources, dict) or not sources:
             raise AtlasError("PSB is the lack of image collections")
 
         for name, source in sources.items():
-            # Check
+            # 检查
             if not isinstance(source, dict):
                 continue
 
@@ -99,7 +99,7 @@ class AtlasCollection:
             if width <= 0 or height <= 0 or len(chunks[pixel.index]) < expected:
                 raise AtlasError(f"Image collection '{name}' pixel length is not same as the size of the atlas")
 
-            # Preprocess?
+            # 是否需要预处理？
             pixels = (
                 np.frombuffer(chunks[pixel.index][:expected], dtype=np.uint8)
                   .reshape(height, width, 4)
@@ -119,7 +119,7 @@ class AtlasCollection:
                     _number(data.get("height"), 0.0),
                     _number(data.get("originX"), 0.0),
                     _number(data.get("originY"), 0.0),
-                )  # Perhaps exist problems here...
+                )  # 这里可能存在问题……
 
             atlas_index = len(self.atlases)
             self.atlases.append(Atlas(name, width, height, pixels, icons))
@@ -130,12 +130,12 @@ class AtlasCollection:
         if not self.atlases:
             raise AtlasError("PSB have not decryptable RGBA8 image collections")
 
-    def find(self, source: str, name: str) -> tuple[int, Icon] | None:
-        """
-        Find the icon slice. First attempt to match the source, then fall back to other atlases by name.
-        :param source: PSB source name
-        :param name: Icon name
-        :returns: (atlas index, Icon), or None if not found
+    def Find(self, source: str, name: str) -> tuple[int, Icon] | None:
+        """查找图标切片。先按 source 匹配，找不到时再按图标名在其他图集中回退查找。
+
+        :param source: PSB 图集源名
+        :param name: 图标名
+        :returns: (atlas_index, Icon)；找不到时返回 None
         """
         atlas_index = self._source_to_atlas.get(source)
         if atlas_index is not None:

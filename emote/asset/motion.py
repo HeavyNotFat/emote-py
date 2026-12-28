@@ -9,12 +9,12 @@ _Number = TypeVar("_Number", float, np.ndarray)
 
 
 class EmoteModelError(ValueError):
-    """Raised when a PSB model is invalid or uses an unsupported feature."""
+    """PSB 模型无效或使用了不受支持的特性时抛出。"""
 
 
 @dataclass
 class Timeline:
-    """TimeLine attribute proctol and process"""
+    """时间轴数据及其通道采样。"""
     label: str
     last_time: float
     loop_begin: float
@@ -26,22 +26,22 @@ class Timeline:
 
     @property
     def loops(self) -> bool:
-        """Return whether the timeline has a valid loop range."""
+        """时间轴是否存在有效的循环区间。"""
         return self.loop_end > self.loop_begin >= 0
 
     @property
     def duration(self) -> float:
-        """Return the timeline duration in frames."""
+        """返回时间轴总帧数。"""
         return max(self.last_time if self.last_time >= 0 else self.end_frame, 0.0)
 
-    def sample_time(self, frame: float) -> float:
-        """Clamp or loop-wrap a timeline frame.
+    def SampleTime(self, frame: float) -> float:
+        """将时间轴帧限制在有效范围内，循环时间轴会回绕。
 
-        :param frame: input timeline frame
-        :returns: frame inside the valid timeline range
+        :param frame: 输入的时间轴帧
+        :returns: 有效范围内的帧
         """
         frame = max(0.0, frame)
-        # Loop ranges wrap; one-shot timelines stop at their duration.
+        # 循环区间会回绕；单次时间轴在总时长处停止。
         if self.loops:
             span = self.loop_end - self.loop_begin
             if frame >= self.loop_end:
@@ -51,13 +51,13 @@ class Timeline:
 
         return frame
 
-    def variables_at(self, frame: float) -> dict[str, float]:
-        """Sample all timeline channels from a zero base.
+    def ParametersAt(self, frame: float) -> dict[str, float]:
+        """从零基准采样时间轴的全部参数通道。
 
-        :param frame: timeline frame
-        :returns: channel values at the frame
+        :param frame: 时间轴帧
+        :returns: 该帧的参数值字典
         """
-        frame = self.sample_time(frame)
+        frame = self.SampleTime(frame)
         result: dict[str, float] = {}
 
         for label, values in self.tracks.items():
@@ -66,57 +66,57 @@ class Timeline:
 
         return result
 
-    def apply_to(self, target: dict[str, float], frame: float) -> None:
-        """Apply this timeline to a variable dictionary in place.
+    def ApplyTo(self, target: dict[str, float], frame: float) -> None:
+        """把时间轴采样结果就地应用到参数字典。
 
-        :param target: base variable values to update
-        :param frame: timeline frame
+        :param target: 要更新的基础参数
+        :param frame: 时间轴帧
         """
-        frame = self.sample_time(frame)
+        frame = self.SampleTime(frame)
 
         for label, values in self.tracks.items():
             end = self.track_ends.get(label, self.end_frame)
-            # Diff timelines start from zero and are added to the current variables.
+            # 差分时间轴从零开始采样并加到当前参数上。
             initial = 0.0 if self.diff else target.get(label, 0.0)
             value = _sample_scalar_track(values, end, frame, initial)
             target[label] = target.get(label, 0.0) + value if self.diff else value
 
 
 def _number(value: Any, default: float = 0.0) -> float:
-    """Read a PSB numeric field as float."""
+    """把 PSB 数值字段读取为浮点数。"""
     return default if value is None else float(value)
 
 
 def _whole(value: Any, default: int = 0) -> int:
-    """Read a PSB numeric field as int."""
+    """把 PSB 数值字段读取为整数。"""
     return default if value is None else int(value)
 
 
 def _flag(value: Any) -> bool:
-    """Read a PSB flag as bool."""
+    """把 PSB 标志字段读取为布尔值。"""
     return bool(value)
 
 
 def _lerp(first: _Number, last: _Number, fraction: float) -> _Number:
-    """Linearly interpolate two scalar values."""
+    """对两个数值做线性插值。"""
     return first + (last - first) * fraction
 
 
 def _sample_scalar_track(
     values: list[tuple[float, float, int, float]], end_time: float, frame: float, initial: float
 ) -> float:
-    """Sample one timeline variable channel.
+    """采样时间轴上的单个参数通道。
 
-    E-mote keys start a transition from the current value to the key value. The transition lasts until the frame before the next key and uses the stored easing exponent.
+    E-mote 的关键帧会启动一段从当前值到关键帧值的过渡；过渡持续到下一个关键帧前一帧，并使用保存的缓动指数。
 
-    :param values: (time, value, type, easing) key tuples
-    :param end_time: time of the terminal key
-    :param frame: timeline frame
-    :param initial: value before the first key
-    :returns: channel value at the frame
+    :param values: (时间, 值, 类型, 缓动) 关键帧列表
+    :param end_time: 终止关键帧的时间
+    :param frame: 时间轴帧
+    :param initial: 第一个关键帧之前的初始值
+    :returns: 该帧的参数值
     """
-    # E-mote timeline keys start a transition to the key value; it lasts until
-    # the frame before the next key, not the usual between-key interpolation.
+    # E-mote 时间轴关键帧从当前值过渡到关键帧值，过渡持续到
+    # 下一关键帧前一帧，而不是常见的关键帧之间插值。
     current = float(initial)
     count = len(values)
 
@@ -141,7 +141,7 @@ def _sample_scalar_track(
 
         fraction = elapsed / duration
 
-        # Positive easing is an ease-in exponent; negative easing is an ease-out exponent.
+        # 正缓动指数用于缓入；负缓动指数用于缓出。
         if easing > 0:
             fraction **= 1.0 + easing
         elif easing < 0:
@@ -153,14 +153,14 @@ def _sample_scalar_track(
 
 
 def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: dict[str, float], frame: float) -> float:
-    """Convert the controlling variable to a local parameter frame.
+    """把控制参数换算为局部参数帧。
 
-    :param owner: layer or motion record that owns the parameterize index
-    :param motion: motion containing the parameter table
-    :param variables: effective E-mote variables
-    :param frame: incoming layer or motion frame
-    :returns: parameterized local frame
-    :raises EmoteModelError: when the parameter index is invalid
+    :param owner: 拥有 parameterize 索引的图层或运动体
+    :param motion: 包含参数表的运动
+    :param parameters: 当前生效的 E-mote 参数
+    :param frame: 传入的图层或运动帧
+    :returns: 换算后的局部帧
+    :raises EmoteModelError: parameterize 索引无效时抛出
     """
     index = owner.get("parameterize")
     if index is None:
@@ -181,11 +181,11 @@ def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: d
     divisions = _number(parameter.get("division"), 0.0)
     value = variables.get(name, 0.0) if isinstance(name, str) else 0.0
 
-    # Discrete variables snap to whole numbers before the range mapping.
+    # 离散参数在范围映射前先取整。
     if _flag(parameter.get("discretization", 0)):
         value = float(int(value))
 
-    # Clamp to the parameter range; rangeBegin may be greater than rangeEnd.
+    # 限制在参数范围内；rangeBegin 可能大于 rangeEnd。
     value = min(max(value, min(start, end)), max(start, end))
     if end == start or divisions <= 0:
         return 0.0
@@ -196,20 +196,20 @@ def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: d
 def _select_frame(
     layer: dict[str, Any], motion: dict[str, Any], variables: dict[str, float], frame: float
 ) -> tuple[dict[str, Any], dict[str, Any], float] | None:
-    """Select the key at frame and prepare a type 3 interpolation pair.
+    """选择当前帧对应的关键帧，并准备 type 3 插值对。
 
-    :param layer: layer record
-    :param motion: motion containing the parameter table
-    :param variables: effective E-mote variables
-    :param frame: incoming layer frame
-    :returns: (first, second, fraction), or None when no key is active
+    :param layer: 图层记录
+    :param motion: 包含参数表的运动
+    :param parameters: 当前生效的 E-mote 参数
+    :param frame: 传入的图层帧
+    :returns: (first, second, fraction)；没有有效关键帧时返回 None
     """
     frame = _parameter_frame(layer, motion, variables, frame)
     frames = layer.get("frameList") or []
     if not frames:
         return None
 
-    # Find the last key whose time is not after the frame.
+    # 找到时间不晚于当前帧的最后一个关键帧。
     lo, hi = 0, len(frames)
     while lo < hi:
         mid = (lo + hi) // 2
@@ -227,7 +227,7 @@ def _select_frame(
     if not isinstance(first, dict):
         return None
 
-    # Only type 3 keys interpolate toward the next key; other types hold.
+    # 只有 type 3 关键帧向下一帧插值，其他类型保持当前值。
     if index + 1 >= len(frames) or _whole(current.get("type"), 0) != 3:
         return first, first, 0.0
 
@@ -245,7 +245,7 @@ def _select_frame(
 
 
 def _field(pair: tuple[dict[str, Any], dict[str, Any], float], key: str, default: float) -> float:
-    """Read a frame field and interpolate it across the selected key pair."""
+    """读取帧字段并在两个关键帧之间插值。"""
     first, second, fraction = pair
     a = _number(first.get(key), default)
     if second is first:
@@ -255,7 +255,7 @@ def _field(pair: tuple[dict[str, Any], dict[str, Any], float], key: str, default
 
 
 def _frame_icon(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple[str, str]:
-    """Return the source name and icon name of a selected frame pair."""
+    """返回选中帧对中的图集源名和图标名。"""
     first = pair[0]
     src, icon = first.get("src"), first.get("icon")
     return (src if isinstance(src, str) else "", icon if isinstance(icon, str) else "")

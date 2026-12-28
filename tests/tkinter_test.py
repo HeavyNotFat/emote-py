@@ -1,19 +1,31 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
+import os
 import sys
 import time
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+MODELS_DIR = Path(os.environ.get("EMOTE_MODELS_DIR", ROOT / "Resources" / "models"))
+
 from pyopengltk import OpenGLFrame
 
-from main import MODELS_DIR, EmoteGL
+from emote import EmoteGL, EmoteModelError
+
+
+def _format_stats(stats: tuple[int, int, int, float] | None) -> str:
+    """把 EmoteGL 返回的数值统计信息格式化为状态栏文本。"""
+    if stats is None:
+        return "未加载模型"
+
+    atlases, layers, vertices, evaluation = stats
+    return f"图集 {atlases}  ·  图层 {layers}  ·  顶点 {vertices:,}  ·  求值 {evaluation:.1f} ms"
 
 
 class TkEmoteView(OpenGLFrame):
@@ -33,32 +45,32 @@ class TkEmoteView(OpenGLFrame):
         self.bind("<ButtonPress-1>", self._mouse_down)
         self.bind("<B1-Motion>", self._mouse_drag)
         self.bind("<ButtonRelease-1>", self._mouse_up)
-        self.bind("<Double-Button-1>", lambda _event: self.gl.fit_view())
+        self.bind("<Double-Button-1>", lambda _event: self.gl.FitView())
         self.bind("<MouseWheel>", self._mouse_wheel)
         self.bind("<Configure>", self._resized, add="+")
         if model_path is not None:
             self.load_model(model_path)
 
     def initgl(self) -> None:
-        if not self.gl.is_initialized:
-            self.gl.initialize()
-        self.gl.resize(max(1, self.winfo_width()), max(1, self.winfo_height()), 1.0)
+        if not self.gl.IsInitialized:
+            self.gl.Initialize()
+        self.gl.Resize(max(1, self.winfo_width()), max(1, self.winfo_height()), 1.0)
 
     def redraw(self) -> None:
         now = time.perf_counter()
         dt = min(max(now - self._last_time, 0.0), 0.1)
         self._last_time = now
-        self.gl.resize(max(1, self.winfo_width()), max(1, self.winfo_height()), 1.0)
-        self.gl.advance(dt)
-        self.gl.draw()
+        self.gl.Resize(max(1, self.winfo_width()), max(1, self.winfo_height()), 1.0)
+        self.gl.Advance(dt)
+        self.gl.Draw()
 
     def load_model(self, path: str | Path):
-        model = self.gl.load_model(path)
+        model = self.gl.LoadModel(path)
         self._last_time = time.perf_counter()
         return model
 
     def _resized(self, _event) -> None:
-        self.gl.resize(max(1, self.winfo_width()), max(1, self.winfo_height()), 1.0)
+        self.gl.Resize(max(1, self.winfo_width()), max(1, self.winfo_height()), 1.0)
         self._last_time = time.perf_counter()
 
     def _mouse_down(self, event) -> None:
@@ -71,14 +83,14 @@ class TkEmoteView(OpenGLFrame):
         dx = event.x - self._drag_origin[0]
         dy = event.y - self._drag_origin[1]
         self._drag_origin = (event.x, event.y)
-        self.gl.pan_by(dx, dy)
+        self.gl.PanBy(dx, dy)
 
     def _mouse_up(self, _event) -> None:
         self._drag_origin = None
 
     def _mouse_wheel(self, event) -> None:
         if self.gl.model is not None:
-            self.gl.zoom_by(1.12 ** (event.delta / 120.0))
+            self.gl.ZoomBy(1.12 ** (event.delta / 120.0))
 
 
 class TkEmoteApp:
@@ -116,7 +128,7 @@ class TkEmoteApp:
     def _open_dialog(self) -> None:
         path = filedialog.askopenfilename(
             parent=self.root,
-            initialdir=str(MODELS_DIR),
+            initialdir=str(MODELS_DIR if MODELS_DIR.is_dir() else ROOT),
             filetypes=[("PSB 模型", "*.psb"), ("所有文件", "*.*")],
         )
         if path:
@@ -125,11 +137,11 @@ class TkEmoteApp:
     def load_model(self, path: str, *, initial_timeline: str | None = None) -> None:
         self._initial_timeline = initial_timeline
         self.play_var.set(True)
-        self.view.gl.set_playing(True)
+        self.view.gl.SetPlaying(True)
         try:
             self.view.load_model(path)
-        except Exception as exc:
-            self.view.gl.set_playing(False)
+        except (EmoteModelError, OSError, ValueError) as exc:
+            self.view.gl.SetPlaying(False)
             self.play_var.set(False)
             messagebox.showerror("模型加载失败", str(exc), parent=self.root)
             return
@@ -147,26 +159,26 @@ class TkEmoteApp:
         self.timeline_var.set(selected)
         self._initial_timeline = None
         self._timeline_changed()
-        self.view.gl.set_playing(self.play_var.get())
+        self.view.gl.SetPlaying(self.play_var.get())
 
     def _timeline_changed(self, _event=None) -> None:
         label = self.timeline_var.get()
         try:
-            self.view.gl.set_timeline(None if label == self.DEFAULT_TIMELINE else label)
-        except Exception as exc:
+            self.view.gl.SetTimeline(None if label == self.DEFAULT_TIMELINE else label)
+        except (EmoteModelError, OSError, ValueError) as exc:
             messagebox.showerror("时间轴错误", str(exc), parent=self.root)
         self.view._last_time = time.perf_counter()
 
     def _play_toggled(self) -> None:
-        self.view.gl.set_playing(self.play_var.get())
+        self.view.gl.SetPlaying(self.play_var.get())
         self.view._last_time = time.perf_counter()
 
     def _reset_view(self) -> None:
-        self.view.gl.fit_view()
+        self.view.gl.FitView()
 
     def _poll(self) -> None:
-        self.stats_var.set(self.view.gl.stats_text())
-        if not self.view.gl.is_playing and self.play_var.get():
+        self.stats_var.set(_format_stats(self.view.gl.Stats()))
+        if not self.view.gl.IsPlaying and self.play_var.get():
             self.play_var.set(False)
         self.root.after(200, self._poll)
 
@@ -186,16 +198,16 @@ def tkinter_main(argv: list[str] | None = None) -> int:
 
     def finish_smoke() -> None:
         gl = app.view.gl
-        ok = gl.is_initialized and gl.model is not None and gl.draw_calls > 0 and gl.vertex_count > 0
+        ok = gl.IsInitialized and gl.model is not None and gl.DrawCalls > 0 and gl.VertexCount > 0
         if args.timeline and gl.timeline is not None:
-            ok = ok and gl.timeline_pos > 0.0
+            ok = ok and gl.TimelinePosition > 0.0
         smoke["code"] = 0 if ok else 1
         print(
             "tkinter smoke",
             "OK" if ok else "FAILED",
-            f"initialized={gl.is_initialized} draws={gl.draw_calls} vertices={gl.vertex_count}",
+            f"initialized={gl.IsInitialized} draws={gl.DrawCalls} vertices={gl.VertexCount}",
             f"timeline={'none' if gl.timeline is None else gl.timeline.label}",
-            f"pos={gl.timeline_pos:.1f}",
+            f"pos={gl.TimelinePosition:.1f}",
         )
         root.destroy()
 

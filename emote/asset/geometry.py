@@ -11,7 +11,7 @@ from .motion import _flag, _lerp, _number, _whole
 
 @dataclass(frozen=True)
 class _Channels:
-    """Local transform channel values before matrix construction."""
+    """构造矩阵前的局部变换通道。"""
     angle: float = 0.0
     scale_x: float = 1.0
     scale_y: float = 1.0
@@ -23,7 +23,7 @@ class _Channels:
 
 @dataclass(frozen=True)
 class _Transform:
-    """Accumulated translation, affine matrix, depth and opacity."""
+    """累积的平移、仿射矩阵、深度和透明度。"""
     a: float = 1.0
     b: float = 0.0
     c: float = 0.0
@@ -35,18 +35,18 @@ class _Transform:
     channels: _Channels = _Channels()
 
     def point(self, u: float, v: float) -> tuple[float, float]:
-        """Transform a local point.
+        """变换一个局部点。
 
-        :param u: local x coordinate
-        :param v: local y coordinate
-        :returns: transformed (x, y) tuple
+        :param u: 局部 x 坐标
+        :param v: 局部 y 坐标
+        :returns: 变换后的 (x, y)
         """
         return self.x + self.a * u + self.c * v, self.y + self.b * u + self.d * v
 
 
 @dataclass(frozen=True)
 class _Bounds:
-    """Layer pixel bounds and its origin offset."""
+    """图层像素边界及其原点偏移。"""
     width: float
     height: float
     origin_x: float
@@ -55,7 +55,7 @@ class _Bounds:
 
 @dataclass
 class _Deformer:
-    """Bezier deformer linked along a layer mesh chain."""
+    """沿图层网格链连接的贝塞尔变形器。"""
     rest: _Transform
     bounds: _Bounds
     placed: np.ndarray
@@ -68,10 +68,10 @@ class _Deformer:
     )
 
     def __post_init__(self) -> None:
-        """Unpack the Bezier patch and cache the inverse rest transform."""
+        """展开贝塞尔曲面片并缓存静止变换的逆矩阵。"""
         self.matrix = self.placed.reshape(4, 4, 2)
 
-        # Precompute the inverse rest transform; every point warp uses it.
+        # 预计算静止变换的逆矩阵；每次点变形都会用到。
         a, b, c, d = self.rest.a, self.rest.b, self.rest.c, self.rest.d
         determinant = a * d - b * c
         if abs(determinant) >= 1e-12:
@@ -79,15 +79,15 @@ class _Deformer:
                             a / determinant, self.rest.x, self.rest.y)
 
     def warp_points(self, points: np.ndarray) -> np.ndarray:
-        """Warp points through this Bezier deformer.
+        """通过该贝塞尔变形器扭曲点集。
 
-        :param points: (N, 2) float array in layer space
-        :returns: (N, 2) warped float array
+        :param points: 图元空间的 (N, 2) 数组
+        :returns: 变形后的 (N, 2) 数组
         """
         if self.inverse is None:
             return points
 
-        # Undo the accumulated transform, then normalise to the patch bounds.
+        # 先撤销累积变换，再归一化到曲面片边界。
         ia, ib, ic, id_, rest_x, rest_y = self.inverse
         dx = points[:, 0] - rest_x
         dy = points[:, 1] - rest_y
@@ -96,7 +96,7 @@ class _Deformer:
         u = (local_x + self.bounds.origin_x) / self.bounds.width
         v = (local_y + self.bounds.origin_y) / self.bounds.height
 
-        # Cubic Bernstein weights along both patch axes.
+        # 两个曲面片轴向的三次 Bernstein 权重。
         wu = np.stack(((1 - u) ** 3, 3 * u * (1 - u) ** 2, 3 * u ** 2 * (1 - u), u ** 3), axis=-1)
         wv = np.stack(((1 - v) ** 3, 3 * v * (1 - v) ** 2, 3 * v ** 2 * (1 - v), v ** 3), axis=-1)
         return np.einsum("nr,rcx,nc->nx", wv, self.matrix, wu)
@@ -104,7 +104,7 @@ class _Deformer:
 
 @dataclass
 class _LayerMesh:
-    """Mesh state shared with child layers during traversal."""
+    """遍历期间与子图层共享的网格状态。"""
     direct_parent: _LayerMesh | None
     inherited: _Deformer | None
     combine: bool
@@ -114,24 +114,24 @@ class _LayerMesh:
     active: bool = False
 
     def child_chain(self) -> _Deformer | None:
-        """Return the deformer chain passed to child layers."""
+        """返回传递给子图层的变形链。"""
         return self.link if self.link is not None else self.inherited
 
 
 @dataclass
 class _Scope:
-    """Layer visit bookkeeping used by priority reordering."""
+    """用于图层优先级重排的访问记录。"""
     groups: list[list[int]]
     reorder: bool = False
 
 
 def _layer_channels(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple[list[float], float, _Channels]:
-    """Read position, opacity and channels from a selected frame pair."""
+    """从选中帧对读取位置、透明度和变换通道。"""
     first, second, fraction = pair
     a = first.get("coord") or []
 
     if second is first:
-        # Static key: no interpolation, read every channel directly.
+        # 静态关键帧不做插值，直接读取各通道。
         position = [
             _number(a[0], 0.0) if len(a) > 0 else 0.0,
             _number(a[1], 0.0) if len(a) > 1 else 0.0,
@@ -149,7 +149,7 @@ def _layer_channels(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple
         opacity = min(255.0, max(0.0, _number(first.get("opa"), 255.0))) / 255.0
         return position, opacity, channels
 
-    # Type 3 layer keys interpolate all channels toward the following key.
+    # type 3 图层关键帧会把所有通道插值到下一个关键帧。
     b = second.get("coord") if second is not first else None
     position = []
     for index in range(3):
@@ -157,7 +157,7 @@ def _layer_channels(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple
         end = _number(b[index] if isinstance(b, list) and index < len(b) else start, start)
         position.append(_lerp(start, end, fraction))
 
-    # Use the shortest angular path across the 0/360 boundary.
+    # 角度沿最短路径跨越 0/360 边界。
     angle = _number(first.get("angle"), 0.0)
     angle_b = _number(second.get("angle"), 0.0)
     if angle_b - angle > 180.0:
@@ -190,7 +190,7 @@ def _layer_channels(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple
 
 
 def _layer_matrix(channels: _Channels, layer: dict[str, Any]) -> tuple[float, float, float, float]:
-    """Build the 2x2 transform matrix using the layer transform order."""
+    """按图层 transformOrder 构造 2x2 变换矩阵。"""
     if (
         channels.angle == 0
         and channels.scale_x == 1
@@ -205,7 +205,7 @@ def _layer_matrix(channels: _Channels, layer: dict[str, Any]) -> tuple[float, fl
     a, b, c, d = 1.0, 0.0, 0.0, 1.0
     order = layer.get("transformOrder") or [0, 3, 2, 1]
 
-    # Apply flip, rotation, scale and slant in the layer-declared order.
+    # 按图层声明的顺序应用翻转、旋转、缩放和错切。
     for raw in order[:4]:
         op = _whole(raw, 0)
         old_a, old_b, old_c, old_d = a, b, c, d
@@ -242,11 +242,11 @@ def _apply_transform(
     opacity: float,
     own: _Channels,
 ) -> _Transform:
-    """Resolve inheritance and return the accumulated transform for one layer."""
+    """解析继承掩码并返回该图层累积后的变换。"""
     px, py = parent.point(position[0], position[1])
     inherit_matrix = (inheritance & 0x1FC) == 0x1FC
 
-    # Neutral local channels with full inheritance reuse the parent matrix.
+    # 局部通道为中性且启用完整矩阵继承时，直接复用父矩阵。
     if (
         inherit_matrix
         and own.angle == 0
@@ -266,7 +266,7 @@ def _apply_transform(
         )
 
     inherited = parent.channels
-    # Merge channel values according to the inheritance bitmask.
+    # 按继承掩码合并通道值。
     flip_x = own.flip_x ^ inherited.flip_x if inheritance & 4 else own.flip_x
     flip_y = own.flip_y ^ inherited.flip_y if inheritance & 8 else own.flip_y
     angle = own.angle + inherited.angle if inheritance & 16 else own.angle
@@ -298,7 +298,7 @@ _GRID_CACHE: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.
 def _grid_topology(
     segments: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return cached grid coordinates, triangle indices and Bezier weights."""
+    """返回缓存的网格坐标、三角形索引和贝塞尔权重。"""
     cached = _GRID_CACHE.get(segments)
     if cached is not None:
         return cached
@@ -313,7 +313,7 @@ def _grid_topology(
     u_grid = np.broadcast_to(coordinates[None, :], (segments + 1, segments + 1))
     v_grid = np.broadcast_to(coordinates[:, None], (segments + 1, segments + 1))
 
-    # Two triangles per grid cell, sharing the top-left/bottom-left diagonal.
+    # 每个网格单元两个三角形，共用左上到左下的对角线。
     top_left = (
         np.arange(segments)[:, None] * (segments + 1) + np.arange(segments)[None, :]
     ).reshape(-1)
@@ -334,18 +334,18 @@ def _grid_topology(
 
 
 def _bezier_grid(patch: np.ndarray, segments: int) -> tuple[np.ndarray, np.ndarray]:
-    """Evaluate a 4x4 cubic Bezier patch on a regular grid."""
+    """在规则网格上计算 4x4 三次贝塞尔曲面片。"""
     weights = _grid_topology(segments)[4]
     matrix = np.asarray(patch, dtype=np.float64).reshape(4, 4, 2)
 
-    # Evaluate both coordinates with the same row/column weights.
+    # 用同一组行列权重计算两个坐标。
     x = weights @ matrix[:, :, 0] @ weights.T
     y = weights @ matrix[:, :, 1] @ weights.T
     return x, y
 
 
 _IDENTITY_PATCH = np.array(
-    # Default control grid: each point maps to its u/v fraction on the icon.
+    # 默认控制网格：每个点对应图标上的 u/v 比例。
     [(index % 4) / 3.0 if component == 0 else (index // 4) / 3.0
      for index in range(16) for component in (0, 1)],
     dtype=np.float64,
@@ -353,9 +353,9 @@ _IDENTITY_PATCH = np.array(
 
 
 def _mesh_patch(pair: tuple[dict[str, Any], dict[str, Any], float]) -> np.ndarray | None:
-    """Read and interpolate the 16 Bezier control points of a frame pair."""
+    """读取并插值帧对中的 16 个贝塞尔控制点。"""
     first, second, fraction = pair
-    # A mesh patch needs 16 xy control points; a missing side falls back to identity.
+    # 网格曲面片需要 16 个 xy 控制点；缺少的一侧回退到恒等网格。
     mesh_a: dict[str, Any] | None = first.get("mesh") if isinstance(first.get("mesh"), dict) else None
     mesh_b: dict[str, Any] | None = (
         second.get("mesh") if second is not first and isinstance(second.get("mesh"), dict) else mesh_a
@@ -380,8 +380,8 @@ def _mesh_patch(pair: tuple[dict[str, Any], dict[str, Any], float]) -> np.ndarra
 
 @cache
 def _blank_bounds(descriptor: str) -> _Bounds | None:
-    """Parse a blank icon descriptor into its layout bounds."""
-    # Blank icons are only layout placeholders: "width:height:originX:originY".
+    """从空白图标描述字符串解析布局边界。"""
+    # 空白图标只占布局位置：格式为 width:height:originX:originY。
     parts = descriptor.split(":")
     if len(parts) != 4:
         return None
@@ -397,12 +397,12 @@ def _blank_bounds(descriptor: str) -> _Bounds | None:
 
 
 def _combine_parent_meshes(layer_mesh: _LayerMesh, patch: np.ndarray) -> np.ndarray:
-    """Merge active parent patches into this patch and hide consumed parent links."""
+    """合并活跃父级曲面片，并把已合并父级移出变形链。"""
     direct_parent = layer_mesh.direct_parent
 
     while direct_parent is not None:
         if direct_parent.active and direct_parent.normalized is not None:
-            # The merged patch already contains parent deformation, so consumed parents must stay out of the warp chain.
+            # 合并后的曲面片已包含父级形变，被合并的父级必须移出变形链。
             if layer_mesh.inherited is not None and layer_mesh.inherited is direct_parent.link:
                 layer_mesh.inherited = layer_mesh.inherited.parent
 
@@ -417,7 +417,7 @@ def _combine_parent_meshes(layer_mesh: _LayerMesh, patch: np.ndarray) -> np.ndar
 
 
 def _rigid_tail(layer_mesh: _LayerMesh) -> _Deformer | None:
-    """Find the rigid deformer that ends the ordinary deformation chain."""
+    """找到普通变形链末端的刚性变形器。"""
     boundary = layer_mesh.inherited
     if boundary is None:
         return None
@@ -437,12 +437,12 @@ def _deform_points(
     layer_mesh: _LayerMesh,
     anchor: tuple[float, float],
 ) -> np.ndarray:
-    """Warp points through the active deformer chain and apply rigid-tail correction.
+    """沿活跃变形链扭曲点，并应用刚性尾段修正。
 
-    :param points: (N, 2) float array in world space
-    :param layer_mesh: mesh state of the layer owning the points
-    :param anchor: layer translation used for the rigid anchor
-    :returns: deformed (N, 2) float array
+    :param points: (N, 2) 世界坐标数组
+    :param layer_mesh: 图层所属的网格状态
+    :param anchor: 用于刚性锚点的图层平移
+    :returns: 变形后的 (N, 2) 数组
     """
     parent = layer_mesh.inherited
     if parent is None:
@@ -451,7 +451,7 @@ def _deform_points(
     tail = _rigid_tail(layer_mesh)
     link: _Deformer | None = parent
 
-    # Deform the geometry up to the rigid boundary.
+    # 先沿变形链处理到刚性边界。
     while link is not None and link is not tail:
         if link.active:
             points = link.warp_points(points)
@@ -460,7 +460,7 @@ def _deform_points(
     if tail is None:
         return points
 
-    # Beyond the boundary, points follow the movement of the layer anchor.
+    # 刚性边界之外的点跟随图层锚点移动。
     anchor_points = np.array([[anchor[0], anchor[1]]], dtype=np.float64)
     start = anchor_points.copy()
     link = parent

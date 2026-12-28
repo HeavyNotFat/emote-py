@@ -9,19 +9,16 @@ _UNLOADED_SENTINEL = object()
 
 
 class GLBase:
-    """Base OpenGL 3.3 Core backend for resources and the draw flow.
+    """OpenGL 3.3 Core 资源和绘制流程的基类。
 
-    Subclasses provide two shader sources, ``_rebuild_geometry()``, ``_texture_token()``
-    and ``_texture_sources()``. Context setup, texture upload, VAO/VBO handling and
-    batched drawing are shared here. No UI framework is imported.
+    子类提供两个着色器源码、``_rebuild_geometry()``、``_texture_token()`` 和 ``_texture_sources()``，即可复用上下文管理、纹理上传、VAO/VBO 与批次绘制逻辑。不依赖任何 UI 框架。
     """
-
     VERTEX_SHADER = ""
     FRAGMENT_SHADER = ""
 
     def __init__(self) -> None:
-        """Create empty OpenGL resource and view state."""
-        # GL objects; zero means not created yet.
+        """创建空的 OpenGL 资源和视图状态。"""
+        # GL 对象；0 表示尚未创建。
         self._gl_ready = False
         self._program = 0
         self._vao = 0
@@ -30,79 +27,78 @@ class GLBase:
         self._size_location = -1
         self._sampler_location = -1
 
-        # CPU-side vertex buffer and version numbers used to skip unchanged uploads.
+        # CPU 侧顶点缓冲及版本号，用于跳过未变化的 GPU 上传。
         self._vertex_data = np.empty((0, 4), dtype=np.float32)
         self._batches: list[tuple[int, int, int, float]] = []
         self._geometry_version = 0
         self._uploaded_version = -1
         self._pose_dirty = True
 
-        # Atlas textures and the subclass token that says when they must be uploaded again.
+        # 图集纹理，以及决定何时需要重新上传的子类令牌。
         self._texture_ids: list[int] = []
         self._texture_token_value: object = _UNLOADED_SENTINEL
 
-        # Logical viewport and clear color.
+        # 逻辑视口和清屏颜色。
         self._width = 640
         self._height = 480
         self._dpr = 1.0
         self._background = (24, 28, 38, 255)
 
     @property
-    def is_initialized(self) -> bool:
-        """Return whether the shader program and buffers are ready."""
+    def IsInitialized(self) -> bool:
+        """着色器程序和缓冲区是否已经创建。"""
         return self._gl_ready
 
     @property
-    def vertex_count(self) -> int:
-        """Return the number of vertices staged for the next draw."""
+    def VertexCount(self) -> int:
+        """暂存顶点数组中等待下一帧绘制的顶点数量。"""
         return len(self._vertex_data)
 
     @property
-    def draw_calls(self) -> int:
-        """Return the number of draw batches staged for the next draw."""
+    def DrawCalls(self) -> int:
+        """下一帧要提交的绘制批次数。"""
         return len(self._batches)
 
-    def resize(self, width: int, height: int, device_pixel_ratio: float = 1.0) -> None:
-        """Set the logical size and high-DPI ratio.
+    def Resize(self, width: int, height: int, device_pixel_ratio: float = 1.0) -> None:
+        """设置逻辑尺寸和高 DPI 比例。
 
-        Vertices and the viewport are rebuilt on the next draw.
+        下一帧 Draw() 时会重建顶点与视口。
 
-        :param width: logical width used by vertices and NDC projection
-        :param height: logical height
-        :param device_pixel_ratio: framebuffer scale relative to logical size
+        :param width: 用于顶点坐标和 NDC 投影的逻辑宽度
+        :param height: 逻辑高度
+        :param device_pixel_ratio: 帧缓冲相对逻辑尺寸的缩放倍率
         """
         self._width = max(1, int(width))
         self._height = max(1, int(height))
         self._dpr = max(0.1, float(device_pixel_ratio))
         self._pose_dirty = True
 
-    def set_background(self, color: tuple[int, ...]) -> None:
-        """Set the background RGBA color.
+    def SetBackground(self, color: tuple[int, ...]) -> None:
+        """设置背景 RGBA 颜色。
 
-        :param color: RGB or RGBA tuple with components in 0..255
-        :raises ValueError: when the component count or range is invalid
+        :param color: 由 0..255 分量组成的 RGB 或 RGBA 元组
+        :raises ValueError: 分量数量或范围无效时抛出
         """
         values = tuple(int(component) for component in color)
         if len(values) == 3:
             values += (255,)
 
-        if len(values) != 4 or any(component < 0 or component > 255 for component in values):
-            raise ValueError("color must be 3 or 4 integers in 0..255")
+        if len(values) != 4 or any(component < 0 or component > 255 for component in values): raise ValueError("color must be 3 or 4 integers in 0..255")
 
         self._background = values
 
-    def initialize(self) -> None:
-        """Create the shader program, VAO, VBO and textures in the current OpenGL 3.3 Core context."""
+    def Initialize(self) -> None:
+        """在当前 OpenGL 3.3 Core 上下文中创建着色器程序、VAO、VBO 和纹理。"""
         if self._gl_ready:
             return
 
-        # Compile and link the subclass shader pair, then cache uniform locations.
+        # 编译并链接子类提供的着色器对，然后缓存 uniform 位置。
         self._program = self._link_program(self.VERTEX_SHADER, self.FRAGMENT_SHADER)
         self._size_location = GL.glGetUniformLocation(self._program, "u_size")
         self._opacity_location = GL.glGetUniformLocation(self._program, "u_opacity")
         self._sampler_location = GL.glGetUniformLocation(self._program, "u_texture")
 
-        # Interleaved layout: xy position, uv texcoord; each vertex is 16 bytes.
+        # 交错布局：xy 位置、uv 纹理坐标；每个顶点 16 字节。
         self._vao = int(GL.glGenVertexArrays(1))
         self._vbo = int(GL.glGenBuffers(1))
         GL.glBindVertexArray(self._vao)
@@ -113,7 +109,7 @@ class GLBase:
         GL.glVertexAttribPointer(1, 2, GL.GL_FLOAT, GL.GL_FALSE, 16, ctypes.c_void_p(8))
         GL.glBindVertexArray(0)
 
-        # Sprites are flat and always face the camera; use straight-alpha blending.
+        # 精灵是平面且始终面向相机；使用直通 alpha 混合。
         GL.glDisable(GL.GL_DEPTH_TEST)
         GL.glDisable(GL.GL_CULL_FACE)
         GL.glEnable(GL.GL_BLEND)
@@ -124,12 +120,12 @@ class GLBase:
         self._uploaded_version = -1
         self._ensure_textures_current()
 
-    def release(self) -> None:
-        """Release the OpenGL resources owned by this context."""
+    def Release(self) -> None:
+        """释放当前上下文拥有的 OpenGL 资源。"""
         if not self._gl_ready:
             return
 
-        # Textures first, then the buffer, vertex layout and program.
+        # 先删纹理，再删缓冲、顶点布局和程序。
         self._delete_textures()
 
         if self._vbo:
@@ -142,20 +138,20 @@ class GLBase:
             GL.glDeleteProgram(self._program)
             self._program = 0
 
-        # Reset readiness so initialize() can recreate the objects in a new context.
+        # 重置就绪状态，让 Initialize() 能在新上下文中重新创建对象。
         self._gl_ready = False
         self._uploaded_version = -1
         self._texture_token_value = _UNLOADED_SENTINEL
 
-    def draw(self) -> None:
-        """Draw one frame into the current OpenGL framebuffer."""
+    def Draw(self) -> None:
+        """向当前 OpenGL 帧缓冲绘制一帧。"""
         if not self._gl_ready:
-            self.initialize()
+            self.Initialize()
 
         if self._pose_dirty:
             self._rebuild_geometry()
 
-        # Match the framebuffer viewport to the logical size and DPR, then clear it.
+        # 按逻辑尺寸与 DPR 设置帧缓冲视口，然后清屏。
         GL.glViewport(
             0,
             0,
@@ -166,13 +162,13 @@ class GLBase:
         GL.glClearColor(r / 255.0, g / 255.0, b / 255.0, a / 255.0)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT)
 
-        # Upload lazily after a model switch; this also covers the first draw after initialize().
+        # 模型切换后延迟上传纹理；首次 Initialize() 后的 Draw() 也会走这里。
         self._ensure_textures_current()
 
-        if self.vertex_count == 0 or not self._texture_ids:
+        if self.VertexCount == 0 or not self._texture_ids:
             return
 
-        # Bind the shared program and uniform values once for every batch.
+        # 每个批次前只需绑定一次公共程序和 uniform。
         GL.glUseProgram(self._program)
         GL.glUniform2f(self._size_location, float(self._width), float(self._height))
         GL.glUniform1i(self._sampler_location, 0)
@@ -180,7 +176,7 @@ class GLBase:
         GL.glBindVertexArray(self._vao)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._vbo)
 
-        # Re-upload the interleaved vertex array only when CPU geometry changed.
+        # 只有 CPU 几何版本变化时才重新上传交错顶点数据。
         if self._uploaded_version != self._geometry_version:
             GL.glBufferData(
                 GL.GL_ARRAY_BUFFER,
@@ -190,37 +186,37 @@ class GLBase:
             )
             self._uploaded_version = self._geometry_version
 
-        # Each batch is one atlas page with its own opacity; all batches share the VAO buffer.
+        # 每个批次使用一页图集和独立透明度，但共享同一个 VAO 缓冲。
         for atlas_index, start, count, opacity in self._batches:
             GL.glBindTexture(GL.GL_TEXTURE_2D, self._texture_ids[atlas_index])
             GL.glUniform1f(self._opacity_location, opacity)
             GL.glDrawArrays(GL.GL_TRIANGLES, start, count)
 
-        # Leave bindings neutral for hosts that share this context with other renderers.
+        # 把绑定恢复为空，方便共享当前上下文的其他渲染器。
         GL.glBindVertexArray(0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
         GL.glUseProgram(0)
 
     def _rebuild_geometry(self) -> None:
-        """Build vertices and batches for the next draw; subclasses implement this."""
+        """为下一次绘制构建顶点和批次，由子类实现。"""
         raise NotImplementedError
 
     def _texture_token(self) -> object:
-        """Return a token identifying the current atlas set."""
+        """返回标识当前图集集合的令牌。"""
         return None
 
     def _texture_sources(self) -> list:
-        """Return atlas objects exposing width, height and pixels."""
+        """返回提供 width、height 和 pixels 的图集对象列表。"""
         return []
 
     @staticmethod
     def _compile_shader(kind: int, source: str) -> int:
-        """Compile one GLSL stage.
+        """编译一个 GLSL 阶段。
 
-        :param kind: OpenGL shader stage constant
-        :param source: GLSL source text
-        :returns: shader object id
-        :raises RuntimeError: when compilation fails, includes the driver log
+        :param kind: OpenGL 着色器阶段常量
+        :param source: GLSL 源码
+        :returns: 着色器对象 id
+        :raises RuntimeError: 编译失败时抛出，并包含驱动日志
         """
         shader = int(GL.glCreateShader(kind))
         GL.glShaderSource(shader, source)
@@ -234,12 +230,12 @@ class GLBase:
 
     @classmethod
     def _link_program(cls, vertex_source: str, fragment_source: str) -> int:
-        """Compile and link a vertex/fragment pair into a program.
+        """编译并链接顶点/片元着色器程序。
 
-        :param vertex_source: vertex shader source
-        :param fragment_source: fragment shader source
-        :returns: linked program id
-        :raises RuntimeError: when compilation or linking fails
+        :param vertex_source: 顶点着色器源码
+        :param fragment_source: 片元着色器源码
+        :returns: 已链接的程序 id
+        :raises RuntimeError: 编译或链接失败时抛出
         """
         vertex = cls._compile_shader(GL.GL_VERTEX_SHADER, vertex_source)
         fragment = cls._compile_shader(GL.GL_FRAGMENT_SHADER, fragment_source)
@@ -258,12 +254,12 @@ class GLBase:
         return program
 
     def _ensure_textures_current(self) -> None:
-        """Upload atlas textures after the subclass texture token changes."""
+        """当子类的纹理令牌变化时上传图集纹理。"""
         token = self._texture_token()
         if token is self._texture_token_value:
             return
 
-        # Atlases only change with the model, so replace the whole set instead of diffing.
+        # 图集只会随模型变化，因此整组替换而不是逐个比较。
         self._delete_textures()
         self._texture_token_value = token
 
@@ -271,13 +267,13 @@ class GLBase:
             texture = int(GL.glGenTextures(1))
             GL.glBindTexture(GL.GL_TEXTURE_2D, texture)
 
-            # Trilinear filtering keeps scaled sprites smooth; clamp to avoid wrapping edge texels.
+            # 三线性过滤让缩放后的精灵更平滑；边界 clamp 避免采样到相邻页。
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR_MIPMAP_LINEAR)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
 
-            # PSB rows are top-down; OpenGL expects the first row at the bottom.
+            # PSB 行按从上到下存储；OpenGL 期望第一行在底部。
             pixels = np.ascontiguousarray(np.flipud(atlas.pixels))
             GL.glTexImage2D(
                 GL.GL_TEXTURE_2D, 0, GL.GL_RGBA8, atlas.width, atlas.height, 0,
@@ -289,7 +285,7 @@ class GLBase:
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
 
     def _delete_textures(self) -> None:
-        """Delete all textures owned by this backend."""
+        """删除该后端拥有的全部纹理。"""
         if self._texture_ids:
             GL.glDeleteTextures(self._texture_ids)
             self._texture_ids = []

@@ -2,21 +2,19 @@ from pathlib import Path
 
 from setuptools import find_packages, setup
 
-
 ROOT = Path(__file__).resolve().parent
 
 setup(
-    name="GeMote",
+    name="emote-py",
     version="0.1.0",
-    description="UI-independent E-mote PSB parser and OpenGL 3.3 Core renderer",
+    description="A Python library for rendering E-mote models with OpenGL, featuring built-in PSB parsing and texture preprocessing.",
     long_description=(ROOT / "README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
     author="巧克力Chocola",
     license="MIT",
     license_files=["LICENSE"],
     python_requires=">=3.10",
-    packages=find_packages(include=["asset", "asset.*", "shader", "shader.*"]),
-    py_modules=["main"],
+    packages=find_packages(include=["emote", "emote.*"]),
     include_package_data=True,
     zip_safe=False,
     keywords=["emote", "psb", "opengl", "2d", "animation"],
