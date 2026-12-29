@@ -1,22 +1,13 @@
 一个用于通过 OpenGL 渲染 E-mote 模型的 Python 库，内置 PSB 解析、纹理预处理、动画播放与模型求值功能。
 
-**文档：** 英文 | [简体中文](README.zh-CN.md)
-
-## 功能特性
-
-- OpenGL 3.3 Core 渲染
-- 内置 PSB 解析与解密
-- 动画时间轴播放与参数覆写
-- 无需 OpenGL 的 CPU 端模型求值
-- 纹理图集处理与渲染
-
-一个用于通过 OpenGL 渲染 E-mote 模型的 Python 库，内置 PSB 解析、纹理预处理、动画播放与模型求值功能。
+**文档：** [英文](README.md) | 简体中文
 
 ## 功能特性
 
 - **OpenGL 渲染** —— 基于 OpenGL 3.3 Core 的硬件加速渲染。
 - **PSB 支持** —— 内置 PSB 解析、解密与容器解包。
 - **动画播放** —— 时间轴选择、播放、定位、速度控制与插值。
+- **操作功能** —— 可选的物理、指针跟随与自动眨眼。
 - **参数覆写** —— 在运行时手动覆写动画参数。
 - **模型求值** —— 无需 OpenGL 即可求值模型几何与动画状态。
 - **纹理处理** —— 内置图集处理、纹理预处理与上传。
@@ -140,7 +131,7 @@ gl.Release()
 
 如果 OpenGL 资源尚未初始化，`Draw()` 会自动完成初始化。
 
-几何数据通过脏标记与版本跟踪按需重建。在未改变求值后姿态的情况下调用 `Advance()`，不会触发不必要的几何重建。
+几何数据通过脏标记与版本跟踪按需重建。在没有改变求值后姿态、也没有启用自动效果的情况下调用 `Advance()`，不会触发不必要的几何重建。
 
 ## 生命周期与基础渲染
 
@@ -179,7 +170,7 @@ gl.Release()
 | `PlayTimeline(index_or_label=None, restart=True)` | 选择并开始播放某个时间轴。若传入 `None`，则使用当前选中的时间轴。              |
 | `SetPlaying(playing)`                             | 暂停或恢复播放。对已播放到结尾的非循环时间轴恢复播放时，会从头重新开始。              |
 | `SetSpeed(speed)`                                 | 设置播放速度倍率。负值会被钳制为 0。                               |
-| `Advance(seconds)`                                | 按经过的真实时间推进时间轴，内部以 60 FPS 将秒数换算为帧数。返回求值后的参数是否发生变化。 |
+| `Advance(seconds)`                                | 按经过的真实时间推进时间轴与已启用的自动效果，内部以 60 FPS 将秒数换算为帧数。返回是否需要重绘。 |
 
 ### 时间轴求值
 
@@ -232,6 +223,33 @@ gl.ClearParameter()
 | `FitView()`      | 依据模型的角色包围范围将其适配到视口，并重置缩放与平移。               |
 | `PanBy(dx, dy)`  | 按指定的视口像素偏移量平移视图。                           |
 | `ZoomBy(factor)` | 以视口中心为基准缩放视图。倍率必须大于 0，支持的缩放范围为 `0.1..8.0`。 |
+
+## 物理、指针跟随与自动眨眼
+
+三个操作功能位于 `emote.operation`，默认全部关闭，可分别开关：`emote.operation.physics`（`PhysicsSystem`）、`emote.operation.sensor`（`MouseFollowSystem`）和 `emote.operation.automation`（`BlinkSystem`）。
+
+| 方法 | 说明 |
+| --- | --- |
+| `SetPhysicsSystemEnable(enabled)` | 启用胸部、头发与配件的弹簧及两段摆锤物理模拟。 |
+| `SetMouseFollowEnable(enabled)` | 启用指针跟随映射。 |
+| `SetMousePosition(x, y)` | 设置指针在视口中的逻辑像素坐标，与鼠标事件坐标一致。 |
+| `SetBlinkEyeEnable(enabled)` | 根据模型的 `eyeControl` 元数据启用自动眨眼。 |
+
+只读状态：`PhysicsSystemEnabled`、`MouseFollowEnabled`、`BlinkEyeEnabled`。
+
+```python
+gl.SetMousePosition(event.x(), event.y())
+gl.SetMouseFollowEnable(True)
+gl.SetBlinkEyeEnable(True)
+gl.SetPhysicsSystemEnable(True)
+
+gl.Advance(seconds)
+gl.Draw()
+```
+
+指针跟随以视口中心（加平移）为原点，映射到模型的 `face_eye_*`、`head_*` 和 `body_*` 参数；偏移先按视口半宽、半高归一化，使用更小的幅度，并在 `Advance()` 中以指数平滑逐渐接近目标。自动眨眼依据 `eyeControl`（`blinkIntervalMin/Max`、`blinkFrameCount`、`beginFrame`、`endFrame`）调整 `face_eye_open`。物理系统读取 `bustControl`、`hairControl`、`partsControl`，并从当前姿态采样 `baseLayer` 锚点。即使时间轴暂停，`Advance()` 仍会推进物理、指针缓动和眨眼；它们遵循 `SetSpeed()` 的倍率。`SetParameter()` 的手工覆盖最后生效；`LoadModel()` 会重置模拟状态但保留各开关的启用值。
+
+操作示例见 [examples/pyqt5_operation.py](examples/pyqt5_operation.py)，按 `P`、`M`、`B` 可分别切换物理、指针跟随和自动眨眼。透明无边框窗口单独放在 [examples/pyqt5_translucent_background.py](examples/pyqt5_translucent_background.py)，两者互不混用。
 
 ## 公开属性
 
@@ -311,12 +329,36 @@ class EmoteView(QOpenGLWidget):
         super().closeEvent(event)
 ```
 
-完整的 PyQt5 集成、演示窗口以及 12 项自动化测试位于：
+完整的 PyQt5 集成、演示窗口以及 13 项自动化测试位于：
 
 - [`tests/pyqt5_test.py`](tests/pyqt5_test.py)
 - [`tests/tkinter_test.py`](tests/tkinter_test.py)
 
 两种集成方式都只使用公开的 `EmoteGL` API，均不直接操作着色器或 VAO。
+
+### 透明窗口与桌宠
+
+库本身不依赖任何 UI 框架，因此只负责 OpenGL 这一侧的透明：调用 `SetBackground((0, 0, 0, 0))` 把清屏 alpha 设为 0。宿主窗口还需要自行申请 alpha surface，并设置透明、无边框属性。
+
+```python
+from PyQt5.Qt import Qt
+from PyQt5.QtGui import QSurfaceFormat
+
+fmt = QSurfaceFormat()
+fmt.setVersion(3, 3)
+fmt.setProfile(QSurfaceFormat.CoreProfile)
+fmt.setAlphaBufferSize(8)
+fmt.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
+
+self.setFormat(fmt)                              # 8 位 alpha 的表面格式
+self.setWindowFlags(Qt.FramelessWindowHint)
+self.setAttribute(Qt.WA_TranslucentBackground, True)
+self.setAttribute(Qt.WA_NoSystemBackground, True)
+self.setAutoFillBackground(False)
+self.gl.SetBackground((0, 0, 0, 0))              # EmoteGL 负责清屏 alpha
+```
+
+这些调用需要在窗口第一次显示前完成。包含定时器、鼠标拖动和动画的完整 PyQt5 示例见 [examples/pyqt5_translucent_background.py](examples/pyqt5_translucent_background.py)。
 
 ## Tkinter 集成
 
@@ -381,6 +423,17 @@ bounds = model.UnscaledBounds(draws)
 |--------|----------------------------|
 | `None` | 根据图标尺寸自动确定细分程度。            |
 | 整数     | 使用固定的细分数量，钳制在 `1..32` 范围内。 |
+
+### 递归深度
+
+图层和子运动树的遍历有安全上限，默认是 `256`。部分复杂模型的合法图层链会超过 48 层，可通过 `max_depth` 调整：
+
+```python
+model = EmoteModel("chocola-lolita.pure.psb", max_depth=512)
+gl = EmoteGL(max_depth=512)
+```
+
+`max_depth` 必须不小于 1。超过上限时，`EmoteModelError` 会同时给出当前深度和配置的上限。`gl.MaxDepth` 返回传给 `EmoteGL` 的上限。
 
 ### DrawItem 数据
 
@@ -459,7 +512,10 @@ python -m pip install -e ".[test]"
 
 ```powershell
 python -m unittest tests.pyqt5_test -v
+python -m unittest tests.effects_test -v
 ```
+
+`tests.effects_test` 覆盖物理、指针跟随、自动眨眼及开关状态，不需要 OpenGL 上下文。两个物理积分单测不依赖示例模型，其余用例在模型缺失时跳过。
 
 也可以单独运行各个测试脚本：
 
@@ -506,7 +562,7 @@ python tests\tkinter_test.py --timeline 待機ループ00
 测试脚本默认查找：
 
 ```text
-Resources/models/chara.psb
+examples/chara.psb
 ```
 
 你可以通过以下环境变量指定其他模型目录或文件：
@@ -535,6 +591,7 @@ Emote-Py 实现了 E-mote 运行时功能的一个子集，它并不是官方 E-
 | 网格变形   | 使用 16 个控制点的双三次贝塞尔变形。                          |
 | 渲染顺序   | 按深度与优先级排序。                                    |
 | 动画     | 时间轴缓动、差分时间轴，以及非循环时间轴播放到末尾时自动停止。               |
+| 操作功能   | 可选的胸部、头发、配件物理，指针跟随与自动眨眼。                    |
 | 纹理渲染   | 标准 alpha 混合、线性过滤与 mipmap。                     |
 | 显示     | 高 DPI 支持与自动视口适配。                              |
 | 交互     | 模型拖放、平移与缩放。                                   |
@@ -545,8 +602,7 @@ Emote-Py 实现了 E-mote 运行时功能的一个子集，它并不是官方 E-
 
 | 类别   | 未支持的功能                         |
 |------|--------------------------------|
-| 物理   | 自动物理模拟，包括头发、胸部等次级运动动力学。        |
-| 自动动画 | 自动眨眼与唇形同步。                     |
+| 唇形同步 | 自动口型同步。                          |
 | 过渡   | `transitionControl`。           |
 | 表达式  | 选择器表达式。                        |
 | 遮罩   | 模板与裁切遮罩。                       |
@@ -557,11 +613,9 @@ Emote-Py 实现了 E-mote 运行时功能的一个子集，它并不是官方 E-
 | 坐标系  | XZ 坐标模式。                       |
 | 纹理压缩 | DXT5/BC3、PNG 等压缩纹理格式。          |
 
-### 物理与动力学参数
+### 操作功能
 
-物理变量不会被自动模拟。
-
-只能通过 `SetParameter()` 为其赋值静态数值。
+可选的 `emote.operation` 系统覆盖模型的 `bustControl`、`hairControl`、`partsControl`、`eyeControl` 元数据以及宿主提供的指针输入。物理使用与 E-mote 相同的 60 Hz 固定子步进；自动眨眼遵循 `eyeControl` 的间隔和帧数字段。风、外力、自动口型同步和 `transitionControl` 尚未实现。物理输出参数仍可以通过 `SetParameter()` 手动赋值。
 
 对于不支持的模型功能与数据类型，程序会抛出明确的错误，而不会被静默忽略。
 

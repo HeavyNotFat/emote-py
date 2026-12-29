@@ -5,20 +5,10 @@ animation playback, and model evaluation.
 
 ## Features
 
-- OpenGL 3.3 Core rendering
-- Built-in PSB parsing and decryption
-- Animation timeline playback and parameter overrides
-- CPU-based model evaluation without OpenGL
-- Texture atlas processing and rendering
-
-A Python library for rendering E-mote models with OpenGL, featuring built-in PSB parsing, texture preprocessing,
-animation playback, and model evaluation.
-
-## Features
-
 - **OpenGL Rendering** — Hardware-accelerated rendering using OpenGL 3.3 Core.
 - **PSB Support** — Built-in PSB parsing, decryption, and container decompression.
 - **Animation Playback** — Timeline selection, playback, seeking, speed control, and interpolation.
+- **Operation Systems** — Optional physics, pointer follow, and automatic blink.
 - **Parameter Overrides** — Manually override animation parameters at runtime.
 - **Model Evaluation** — Evaluate model geometry and animation states without requiring OpenGL.
 - **Texture Processing** — Built-in atlas handling, texture preprocessing, and upload.
@@ -122,7 +112,7 @@ gl.Initialize()
 gl.Resize(width, height, dpr)
 gl.SetBackground((24, 28, 38, 255))
 
-gl.LoadModel(r"Resources\models\chara.psb")
+gl.LoadModel(r"examples\chara.psb")
 gl.SetTimeline("sample_00")
 gl.SeekTimeline(24.0)
 gl.SetParameter("head_UD", 30.0)
@@ -144,8 +134,8 @@ gl.Release()
 
 `Draw()` automatically initializes OpenGL resources if they have not already been initialized.
 
-Geometry is rebuilt on demand using dirty flags and version tracking. Calling `Advance()` without changing the evaluated
-pose does not trigger unnecessary geometry reconstruction.
+Geometry is rebuilt on demand using dirty flags and version tracking. Calling `Advance()` without a pose change and
+without enabled automatic effects does not trigger unnecessary geometry reconstruction.
 
 ## Lifecycle and Basic Rendering
 
@@ -184,7 +174,7 @@ Consequently, models can be loaded either before or after `Initialize()`, and ca
 | `PlayTimeline(index_or_label=None, restart=True)` | Selects and starts playing a timeline. If `None` is provided, the currently selected timeline is used.                                               |
 | `SetPlaying(playing)`                             | Pauses or resumes playback. Resuming a non-looping timeline at its end restarts it from the beginning.                                               |
 | `SetSpeed(speed)`                                 | Sets the playback speed multiplier. Negative values are clamped to 0.                                                                                |
-| `Advance(seconds)`                                | Advances the timeline according to elapsed real time. Internally converts seconds to frames at 60 FPS. Returns whether evaluated parameters changed. |
+| `Advance(seconds)`                                | Advances the timeline and enabled automatic effects using elapsed real time (60 FPS internally). Returns whether anything needs redrawing.           |
 
 ### Timeline Evaluation
 
@@ -239,6 +229,33 @@ gl.ClearParameter()
 | `FitView()`      | Fits the model to the viewport using its character bounds and resets zoom and translation.                             |
 | `PanBy(dx, dy)`  | Translates the view by the specified viewport pixel offsets.                                                           |
 | `ZoomBy(factor)` | Scales the view around the viewport center. The factor must be greater than 0. The supported zoom range is `0.1..8.0`. |
+
+## Physics, Pointer Follow and Automatic Blink
+
+The three operation systems live in `emote.operation` and are disabled by default. Each can be switched independently: `emote.operation.physics` (`PhysicsSystem`), `emote.operation.sensor` (`MouseFollowSystem`) and `emote.operation.automation` (`BlinkSystem`).
+
+| Method | Description |
+| --- | --- |
+| `SetPhysicsSystemEnable(enabled)` | Enables spring and two-segment pendulum simulation for bust, hair and accessory bones. |
+| `SetMouseFollowEnable(enabled)` | Enables pointer-follow mapping. |
+| `SetMousePosition(x, y)` | Sets the pointer position in logical viewport pixels (the same coordinates as mouse events). |
+| `SetBlinkEyeEnable(enabled)` | Enables automatic blinking from the model's `eyeControl` metadata. |
+
+Read-only state: `PhysicsSystemEnabled`, `MouseFollowEnabled`, `BlinkEyeEnabled`.
+
+```python
+gl.SetMousePosition(event.x(), event.y())
+gl.SetMouseFollowEnable(True)
+gl.SetBlinkEyeEnable(True)
+gl.SetPhysicsSystemEnable(True)
+
+gl.Advance(seconds)
+gl.Draw()
+```
+
+Pointer follow maps the pointer relative to the view center (plus pan) onto the model's `face_eye_*`, `head_*` and `body_*` parameters. The offset is normalized by the viewport half-size, uses reduced amplitudes, and eases toward its target with exponential smoothing driven by `Advance()`. Automatic blink blends `face_eye_open` according to `eyeControl` (`blinkIntervalMin/Max`, `blinkFrameCount`, `beginFrame`, `endFrame`). Physics uses `bustControl`, `hairControl` and `partsControl` and samples `baseLayer` anchors from the current pose. `Advance()` drives physics, pointer easing and blinking even when timeline playback is paused; they respect `SetSpeed()`. `SetParameter()` values take final precedence over automatic effects, and `LoadModel()` resets the simulation states while keeping each switch value.
+
+Run the operation demo with [examples/pyqt5_operation.py](examples/pyqt5_operation.py); press `P`, `M` and `B` to toggle physics, pointer follow and automatic blink. Window transparency is demonstrated separately in [examples/pyqt5_translucent_background.py](examples/pyqt5_translucent_background.py) and does not involve the operation systems.
 
 ## Public Properties
 
@@ -298,7 +315,7 @@ class EmoteView(QOpenGLWidget):
 
     def initializeGL(self):
         self.gl.Initialize()
-        self.gl.LoadModel(r"Resources\models\chara.psb")
+        self.gl.LoadModel(r"examples\chara.psb")
         self.gl.PlayTimeline("待機ループ00")
 
     def resizeGL(self, width, height):
@@ -318,12 +335,36 @@ class EmoteView(QOpenGLWidget):
         super().closeEvent(event)
 ```
 
-A complete PyQt5 integration, demonstration window, and 12 automated tests are available in:
+A complete PyQt5 integration, demonstration window, and 13 automated Qt tests are available in:
 
 - [`tests/pyqt5_test.py`](tests/pyqt5_test.py)
 - [`tests/tkinter_test.py`](tests/tkinter_test.py)
 
 Both integrations exclusively use the public `EmoteGL` API. Neither directly manipulates shaders or VAOs.
+
+### Transparent Windows and Desktop Pets
+
+The library does not depend on a UI framework, so it only controls the OpenGL side of transparency: set the clear color alpha to 0 with `SetBackground((0, 0, 0, 0))`. The host must also request an alpha surface format and make its window translucent and frameless.
+
+```python
+from PyQt5.Qt import Qt
+from PyQt5.QtGui import QSurfaceFormat
+
+fmt = QSurfaceFormat()
+fmt.setVersion(3, 3)
+fmt.setProfile(QSurfaceFormat.CoreProfile)
+fmt.setAlphaBufferSize(8)
+fmt.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
+
+self.setFormat(fmt)                              # 8-bit alpha surface
+self.setWindowFlags(Qt.FramelessWindowHint)
+self.setAttribute(Qt.WA_TranslucentBackground, True)
+self.setAttribute(Qt.WA_NoSystemBackground, True)
+self.setAutoFillBackground(False)
+self.gl.SetBackground((0, 0, 0, 0))              # EmoteGL side
+```
+
+Call these before the widget is first shown. A complete PyQt5 example with a timer, drag handling and animation is in [examples/pyqt5_translucent_background.py](examples/pyqt5_translucent_background.py).
 
 ## Tkinter Integration
 
@@ -347,7 +388,7 @@ OpenGL is not required if you only need to load, inspect, or evaluate model asse
 from emote import EmoteModel
 
 model = EmoteModel(
-    r"Resources\models\chara.psb",
+    r"examples/chara.psb",
     mesh_segments=None
 )
 
@@ -388,6 +429,17 @@ The `mesh_segments` argument controls mesh subdivision.
 |---------|--------------------------------------------------------------------|
 | `None`  | Automatically determines subdivision based on icon dimensions.     |
 | Integer | Uses a fixed number of subdivisions, clamped to the `1..32` range. |
+
+### Recursion Depth
+
+Layer and child-motion traversal uses a safety limit. The default is `256`; some complex models have legitimate layers deeper than 48, so use `max_depth` for deeper trees:
+
+```python
+model = EmoteModel("chocola-lolita.pure.psb", max_depth=512)
+gl = EmoteGL(max_depth=512)
+```
+
+`max_depth` must be at least 1. If the limit is exceeded, `EmoteModelError` includes the current depth and the configured limit. `gl.MaxDepth` returns the value given to `EmoteGL`.
 
 ### DrawItem Data
 
@@ -466,7 +518,10 @@ Run the test suite:
 
 ```powershell
 python -m unittest tests.pyqt5_test -v
+python -m unittest tests.effects_test -v
 ```
+
+`tests.effects_test` covers physics, pointer follow, automatic blinking and effect switches without an OpenGL context. The two physics integration-step unit tests run without a sample model; the model-dependent tests skip when the model is missing.
 
 Alternatively, run the individual test scripts:
 
@@ -513,7 +568,7 @@ Tests require a local E-mote model.
 By default, the test scripts look for:
 
 ```text
-Resources/models/chara.psb
+examples/chara.psb
 ```
 
 You can specify a different model directory or file using the following environment variables:
@@ -543,6 +598,7 @@ engine.
 | Mesh Deformation  | Bicubic Bézier deformation using 16 control points.                                                  |
 | Rendering Order   | Depth and priority sorting.                                                                          |
 | Animation         | Timeline easing, differential timelines, and automatic stopping at the end of non-looping timelines. |
+| Operations        | Opt-in bust/hair/accessory physics, pointer follow, and automatic blinking.                            |
 | Texture Rendering | Standard alpha blending, linear filtering, and mipmaps.                                              |
 | Display           | High-DPI support and automatic viewport fitting.                                                     |
 | Interaction       | Model drag-and-drop, panning, and zooming.                                                           |
@@ -553,8 +609,7 @@ The following functionality is not currently implemented:
 
 | Category             | Unsupported Functionality                                                             |
 |----------------------|---------------------------------------------------------------------------------------|
-| Physics              | Automatic physical simulation, including hair, breast, and secondary-motion dynamics. |
-| Automatic Animation  | Automatic blinking and lip synchronization.                                           |
+| Lip Sync             | Automatic lip synchronization.                                                         |
 | Transitions          | `transitionControl`.                                                                  |
 | Expressions          | Selector expressions.                                                                 |
 | Masking              | Templates and clipping masks.                                                         |
@@ -565,11 +620,9 @@ The following functionality is not currently implemented:
 | Coordinate Systems   | XZ coordinate mode.                                                                   |
 | Texture Compression  | Compressed texture formats such as DXT5/BC3 and PNG.                                  |
 
-### Physics and Dynamic Parameters
+### Operation Systems
 
-Physical variables are not automatically simulated.
-
-They can only be assigned static values through `SetParameter()`.
+The optional operation systems cover the model's `bustControl`, `hairControl`, `partsControl` and `eyeControl` metadata, plus pointer input supplied by the host. Physics uses the same 60 Hz fixed substeps as the E-mote model; automatic blink follows the `eyeControl` timing fields. Wind, outer force, automatic lip synchronization and `transitionControl` are not implemented. Physical output parameters can still be assigned manually with `SetParameter()`.
 
 Unsupported model features and data types raise explicit errors rather than being silently ignored.
 

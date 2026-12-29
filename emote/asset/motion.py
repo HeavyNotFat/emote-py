@@ -41,7 +41,6 @@ class Timeline:
         :returns: 有效范围内的帧
         """
         frame = max(0.0, frame)
-        # 循环区间会回绕；单次时间轴在总时长处停止。
         if self.loops:
             span = self.loop_end - self.loop_begin
             if frame >= self.loop_end:
@@ -92,11 +91,6 @@ def _whole(value: Any, default: int = 0) -> int:
     return default if value is None else int(value)
 
 
-def _flag(value: Any) -> bool:
-    """把 PSB 标志字段读取为布尔值。"""
-    return bool(value)
-
-
 def _lerp(first: _Number, last: _Number, fraction: float) -> _Number:
     """对两个数值做线性插值。"""
     return first + (last - first) * fraction
@@ -115,8 +109,6 @@ def _sample_scalar_track(
     :param initial: 第一个关键帧之前的初始值
     :returns: 该帧的参数值
     """
-    # E-mote 时间轴关键帧从当前值过渡到关键帧值，过渡持续到
-    # 下一关键帧前一帧，而不是常见的关键帧之间插值。
     current = float(initial)
     count = len(values)
 
@@ -157,7 +149,7 @@ def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: d
 
     :param owner: 拥有 parameterize 索引的图层或运动体
     :param motion: 包含参数表的运动
-    :param parameters: 当前生效的 E-mote 参数
+    :param variables: 当前生效的 E-mote 参数
     :param frame: 传入的图层或运动帧
     :returns: 换算后的局部帧
     :raises EmoteModelError: parameterize 索引无效时抛出
@@ -172,7 +164,7 @@ def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: d
         raise EmoteModelError(f"invalid motion parameter index: {index!r}")
 
     parameter = parameters[param_index]
-    if not _flag(parameter.get("enabled", 1)):
+    if not parameter.get("enabled", 1):
         return frame
 
     name = parameter.get("id")
@@ -182,7 +174,7 @@ def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: d
     value = variables.get(name, 0.0) if isinstance(name, str) else 0.0
 
     # 离散参数在范围映射前先取整。
-    if _flag(parameter.get("discretization", 0)):
+    if parameter.get("discretization", 0):
         value = float(int(value))
 
     # 限制在参数范围内；rangeBegin 可能大于 rangeEnd。
@@ -194,17 +186,14 @@ def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: d
 
 
 def _select_frame(
-    layer: dict[str, Any], motion: dict[str, Any], variables: dict[str, float], frame: float
+    layer: dict[str, Any], frame: float
 ) -> tuple[dict[str, Any], dict[str, Any], float] | None:
     """选择当前帧对应的关键帧，并准备 type 3 插值对。
 
     :param layer: 图层记录
-    :param motion: 包含参数表的运动
-    :param parameters: 当前生效的 E-mote 参数
-    :param frame: 传入的图层帧
+    :param frame: 换算后的局部图层帧
     :returns: (first, second, fraction)；没有有效关键帧时返回 None
     """
-    frame = _parameter_frame(layer, motion, variables, frame)
     frames = layer.get("frameList") or []
     if not frames:
         return None

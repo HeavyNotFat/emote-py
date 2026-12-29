@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-MODELS_DIR = Path(os.environ.get("EMOTE_MODELS_DIR", ROOT / "Resources" / "models"))
+MODELS_DIR = Path(os.environ.get("EMOTE_MODELS_DIR", ROOT / "examples"))
 
 from PyQt5.QtCore import QElapsedTimer, QPoint, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QImage, QOffscreenSurface, QOpenGLContext, QOpenGLFramebufferObject
@@ -334,7 +334,7 @@ class DemoWindow(QMainWindow):
 
 def demo_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="GeMote 的 PyQt5 OpenGL 示例")
-    parser.add_argument("model", nargs="?", help="要加载的 .psb 文件（默认 Resources/models/chara.psb）")
+    parser.add_argument("model", nargs="?", help="要加载的 .psb 文件（默认 examples/chara.psb）")
     parser.add_argument("--timeline", help="启动时选择的时间轴名称")
     parser.add_argument("--width", type=int, default=940)
     parser.add_argument("--height", type=int, default=1000)
@@ -409,6 +409,23 @@ class AssetTests(unittest.TestCase):
                 self.assertTrue(draws)
                 self.assertTrue(all(np.isfinite(item.vertices).all() for item in draws))
 
+    def test_deep_model_respects_default_and_custom_max_depth(self) -> None:
+        path = ROOT / "Resources" / "models" / "chocola-lolita.pure.psb"
+        if not path.is_file():
+            self.skipTest(f"missing deep-nesting test model: {path}")
+        with self.assertRaises(EmoteModelError):
+            EmoteModel(path, max_depth=48).Evaluate(0.0)
+
+        model = EmoteModel(path)
+        self.assertEqual(model.max_depth, 256)
+        self.assertTrue(model.Evaluate(0.0))
+        self.assertTrue(EmoteModel(path, max_depth=64).Evaluate(0.0))
+
+        gl = EmoteGL(max_depth=64)
+        self.assertEqual(gl.MaxDepth, 64)
+        gl.LoadModel(path)
+        self.assertGreater(gl.DrawCalls, 0)
+
 
 class ArchitectureTests(unittest.TestCase):
     def test_core_does_not_import_ui_frameworks(self) -> None:
@@ -417,6 +434,7 @@ class ArchitectureTests(unittest.TestCase):
             ROOT / "emote" / "__init__.py",
             *sorted((ROOT / "emote" / "asset").glob("*.py")),
             *sorted((ROOT / "emote" / "shader").glob("*.py")),
+            *sorted((ROOT / "emote" / "operation").glob("*.py")),
         ]
         forbidden = ("PyQt", "PySide", "QOpenGLWidget", "QWidget", "QApplication")
         for path in core_files:

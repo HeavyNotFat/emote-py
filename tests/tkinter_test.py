@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-MODELS_DIR = Path(os.environ.get("EMOTE_MODELS_DIR", ROOT / "Resources" / "models"))
+MODELS_DIR = Path(os.environ.get("EMOTE_MODELS_DIR", ROOT / "examples"))
 
 from pyopengltk import OpenGLFrame
 
@@ -185,7 +185,7 @@ class TkEmoteApp:
 
 def tkinter_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="GeMote 的 Tkinter OpenGL 示例")
-    parser.add_argument("model", nargs="?", help="要加载的 .psb 文件（默认 Resources/models/chara.psb）")
+    parser.add_argument("model", nargs="?", help="要加载的 .psb 文件（默认 examples/chara.psb）")
     parser.add_argument("--timeline", help="启动时选择的时间轴名称")
     parser.add_argument("--width", type=int, default=880)
     parser.add_argument("--height", type=int, default=960)

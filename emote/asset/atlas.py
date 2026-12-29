@@ -71,7 +71,6 @@ class AtlasCollection:
             raise AtlasError("PSB is the lack of image collections")
 
         for name, source in sources.items():
-            # 检查
             if not isinstance(source, dict):
                 continue
 
@@ -86,6 +85,7 @@ class AtlasCollection:
             chunks = document.extra_chunks if pixel.is_extra else document.chunks
             if pixel.index >= len(chunks):
                 raise AtlasError(f"Image collection '{name}' pixel resource is out of range")
+            chunk = chunks[pixel.index]
 
             kind = texture.get("type")
             if not isinstance(kind, str) and isinstance(kind, int):
@@ -96,17 +96,13 @@ class AtlasCollection:
             width = _whole(texture.get("width"), 0)
             height = _whole(texture.get("height"), 0)
             expected = width * height * 4
-            if width <= 0 or height <= 0 or len(chunks[pixel.index]) < expected:
+            if width <= 0 or height <= 0 or len(chunk) < expected:
                 raise AtlasError(f"Image collection '{name}' pixel length is not same as the size of the atlas")
 
-            # 是否需要预处理？
-            pixels = (
-                np.frombuffer(chunks[pixel.index][:expected], dtype=np.uint8)
-                  .reshape(height, width, 4)
-                  .copy()
-            )
+            pixels = np.frombuffer(chunk, dtype=np.uint8, count=expected)
+            pixels = pixels.reshape(height, width, 4).copy()
             if document.spec == "win":
-                pixels = pixels[..., [2, 1, 0, 3]].copy()
+                pixels[..., [0, 2]] = pixels[..., [2, 0]]
 
             icons: dict[str, Icon] = {}
             for icon_name, data in (source.get("icon") or {}).items():
@@ -119,7 +115,7 @@ class AtlasCollection:
                     _number(data.get("height"), 0.0),
                     _number(data.get("originX"), 0.0),
                     _number(data.get("originY"), 0.0),
-                )  # 这里可能存在问题……
+                )
 
             atlas_index = len(self.atlases)
             self.atlases.append(Atlas(name, width, height, pixels, icons))

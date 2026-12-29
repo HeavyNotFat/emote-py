@@ -11,7 +11,8 @@ _UNLOADED_SENTINEL = object()
 class GLBase:
     """OpenGL 3.3 Core 资源和绘制流程的基类。
 
-    子类提供两个着色器源码、``_rebuild_geometry()``、``_texture_token()`` 和 ``_texture_sources()``，即可复用上下文管理、纹理上传、VAO/VBO 与批次绘制逻辑。不依赖任何 UI 框架。
+    子类提供两个着色器源码、``_rebuild_geometry()``、``_texture_token()`` 和 ``_texture_sources()``，
+    即可复用上下文管理、纹理上传、VAO/VBO 与批次绘制逻辑。不依赖任何 UI 框架。
     """
     VERTEX_SHADER = ""
     FRAGMENT_SHADER = ""
@@ -76,6 +77,8 @@ class GLBase:
     def SetBackground(self, color: tuple[int, ...]) -> None:
         """设置背景 RGBA 颜色。
 
+        透明清屏可传入 ``(0, 0, 0, 0)``；窗口级的 alpha surface 与透明属性必须由宿主配置。
+
         :param color: 由 0..255 分量组成的 RGB 或 RGBA 元组
         :raises ValueError: 分量数量或范围无效时抛出
         """
@@ -83,7 +86,8 @@ class GLBase:
         if len(values) == 3:
             values += (255,)
 
-        if len(values) != 4 or any(component < 0 or component > 255 for component in values): raise ValueError("color must be 3 or 4 integers in 0..255")
+        if len(values) != 4 or any(not 0 <= component <= 255 for component in values):
+            raise ValueError("color must be 3 or 4 integers in 0..255")
 
         self._background = values
 
@@ -92,7 +96,6 @@ class GLBase:
         if self._gl_ready:
             return
 
-        # 编译并链接子类提供的着色器对，然后缓存 uniform 位置。
         self._program = self._link_program(self.VERTEX_SHADER, self.FRAGMENT_SHADER)
         self._size_location = GL.glGetUniformLocation(self._program, "u_size")
         self._opacity_location = GL.glGetUniformLocation(self._program, "u_opacity")
@@ -125,7 +128,6 @@ class GLBase:
         if not self._gl_ready:
             return
 
-        # 先删纹理，再删缓冲、顶点布局和程序。
         self._delete_textures()
 
         if self._vbo:
