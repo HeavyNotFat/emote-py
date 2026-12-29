@@ -296,7 +296,7 @@ class EmoteView(QOpenGLWidget):
 
 ### 透明窗口与桌宠
 
-用 `EmoteGL(..., background=None)` 或 `SetBackground()` 请求透明清屏。Qt 宿主还须在首次显示窗口前设置 8 位 alpha、窗口透明及无边框。要覆盖整个屏幕并保留透明合成，应使用贴合屏幕的无边框窗口，而不是切换原生 `showFullScreen()`。
+用 `EmoteGL(..., background=None)` 或 `SetBackground()` 请求透明清屏。Qt 宿主还须在首次显示窗口前设置 8 位 alpha、窗口透明及无边框。示例通过调整窗口大小模拟全屏，不进入原生全屏。Windows 下底部留出 1 个逻辑像素，以避开 OpenGL 窗口恰好铺满屏幕时的[桌面合成限制](https://doc.qt.io/archives/qt-5.15/windows-issues.html#fullscreen-opengl-based-windows)。
 
 ```powershell
 python -m examples.pyqt5_desktop_pet --fullscreen

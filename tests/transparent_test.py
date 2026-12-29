@@ -10,7 +10,7 @@ from PyQt5.QtGui import QKeyEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
-from examples import pyqt5_desktop_pet, pyqt5_translucent_background
+from examples import _qt_transparent_window, pyqt5_desktop_pet, pyqt5_translucent_background
 
 
 class TransparentWindowTests(unittest.TestCase):
@@ -24,13 +24,15 @@ class TransparentWindowTests(unittest.TestCase):
             (pyqt5_desktop_pet, pyqt5_desktop_pet.DesktopPetEmote),
         ):
             with self.subTest(view=factory.__name__), patch.object(module, "EmoteGL"):
-                view = factory()
+                with patch.object(factory, "showFullScreen"):
+                    view = factory()
                 windowed = QRect(30, 40, 360, 620)
                 view.setGeometry(windowed)
                 flags = view.windowFlags()
                 cover = self.app.primaryScreen().geometry()
 
-                QTest.keyClick(view, Qt.Key_F11)
+                with patch.object(_qt_transparent_window, "sys", SimpleNamespace(platform="linux")):
+                    QTest.keyClick(view, Qt.Key_F11)
                 self.assertEqual(view.geometry(), cover)
                 self.assertFalse(view.isFullScreen())
                 self.assertEqual(view.windowFlags(), flags)
@@ -45,7 +47,7 @@ class TransparentWindowTests(unittest.TestCase):
                 QTest.keyClick(view, Qt.Key_F11)
                 self.assertEqual(view.geometry(), windowed)
 
-    def test_uses_window_screen_and_repeated_fullscreen_does_not_lose_windowed_geometry(self) -> None:
+    def test_windows_near_fullscreen_leaves_a_pixel_and_restores_window_bounds(self) -> None:
         with patch.object(pyqt5_translucent_background, "EmoteGL"):
             view = pyqt5_translucent_background.EmoteView()
         windowed = QRect(-900, 100, 360, 620)
@@ -53,10 +55,16 @@ class TransparentWindowTests(unittest.TestCase):
         view.setGeometry(windowed)
 
         screen = SimpleNamespace(geometry=lambda: cover)
-        with patch.object(view, "windowHandle", return_value=SimpleNamespace(screen=lambda: screen)):
+        with (
+            patch.object(_qt_transparent_window, "sys", SimpleNamespace(platform="win32")),
+            patch.object(view, "windowHandle", return_value=SimpleNamespace(screen=lambda: screen)),
+            patch.object(view, "show") as show,
+        ):
+            view.showFullScreen()
             view.SetFullscreen()
-            view.SetFullscreen()
-        self.assertEqual(view.geometry(), cover)
+        show.assert_called_once_with()
+        self.assertEqual(view.geometry(), QRect(-1280, 0, 1280, 1023))
+        self.assertFalse(view.isFullScreen())
 
         view.SetFullscreen(False)
         view.SetFullscreen(False)

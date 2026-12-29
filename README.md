@@ -299,7 +299,7 @@ Both integrations exclusively use the public `EmoteGL` API. Neither directly man
 
 ### Transparent Windows and Desktop Pets
 
-Use `EmoteGL(..., background=None)` or `SetBackground()` to clear to transparent. Before showing the window, the Qt host must also request an 8-bit alpha buffer and make its top-level window translucent and frameless. To cover the display without switching away from desktop compositing, size the window to the display instead of entering native fullscreen mode.
+Use `EmoteGL(..., background=None)` or `SetBackground()` to clear to transparent. Before showing the window, the Qt host must also request an 8-bit alpha buffer and make its top-level window translucent and frameless. The demos resize the window instead of entering native fullscreen. On Windows they leave one logical pixel at the bottom: an exact screen fit can trigger the [fullscreen OpenGL compositing limitation](https://doc.qt.io/archives/qt-5.15/windows-issues.html#fullscreen-opengl-based-windows) even for a borderless window.
 
 ```powershell
 python -m examples.pyqt5_desktop_pet --fullscreen

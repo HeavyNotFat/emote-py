@@ -246,7 +246,7 @@ _compute_parameters(时间轴 + 当前手工值)
 - 顶点坐标单位是逻辑像素；`Resize(w, h, dpr)` 只影响实际 viewport 像素尺寸和 DPR 记录，几何投影仍按逻辑尺寸计算。
 - 图集使用直通 alpha（straight alpha），片元着色器丢弃 alpha <= 0.001 的纹素；混合为 `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`，alpha 通道为 `ONE, ONE_MINUS_SRC_ALPHA`。
 - `_view_transform()` 围绕模型中心旋转、缩放，再按视口像素平移。旋转不会改变自动适配倍率；`FitView()` 重置手工视图变换。
-- `background=None` 请求透明清屏，帧缓冲采用预乘 alpha。Qt 宿主在显示前准备 RGBA 帧缓冲、无边框和透明背景；全屏只改窗口几何。共用配置在 `examples/_qt_transparent_window.py`。
+- `background=None` 请求透明清屏，帧缓冲采用预乘 alpha。Qt 宿主在显示前准备 RGBA 帧缓冲、无边框和透明背景；Windows 全屏覆盖的窗口比屏幕少一行逻辑像素，避免精确铺满时触发 OpenGL 全屏呈现。共用配置在 `examples/_qt_transparent_window.py`。
 
 ## 新增功能时的落点
 
@@ -303,5 +303,5 @@ python -m pip wheel . --no-deps --no-build-isolation -w dist
 - `AttributeError: ... has no attribute 'load_model'`：代码仍用旧的下划线 API；当前公开名称是 `LoadModel`、`SetTimeline` 等大驼峰方法。
 - 时间轴没有动画、参数全为 0：检查 PSB 元数据的 `variableList` / `parameterList` 兼容分支是否被破坏，以及模型是否正确加载。
 - 测试找不到模型：设置 `EMOTE_TEST_MODEL`（单个文件）或 `EMOTE_MODELS_DIR`（目录）。
-- 透明窗口区域变黑：检查首次显示前是否申请 alpha surface 和透明属性、是否设置 `background=None`、是否误进入原生全屏。Qt 示例的全屏覆盖保留普通窗口合成。
+- 透明窗口只在全屏时变黑，开始菜单弹出后又透明：检查 OpenGL 窗口是否正好覆盖屏幕。示例在 Windows 上缩短底边 1 个逻辑像素；离屏测试只验证窗口几何，桌面合成需实机确认。
 - 画面与 WebEngine 有细微差异：当前实现不含外力、风场、自动口型同步、自动表情图和 `transitionControl` 等高级特性；物理、指针跟随和自动眨眼默认关闭，需要在加载模型后显式打开，默认姿态与时间轴数值可对齐的部分以测试对拍为准。

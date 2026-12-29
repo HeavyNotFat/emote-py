@@ -47,8 +47,11 @@ class _TransparentEmoteWindow(QOpenGLWidget):
             if screen is not None:
                 self._windowed_geometry = self.geometry()
                 self._drag_offset = None
-                # 不切换原生全屏状态，让桌面继续按带 alpha 的窗口合成。
-                self.setGeometry(screen.geometry())
+                bounds = screen.geometry()
+                if sys.platform == "win32" and bounds.height() > 1:
+                    # Windows 可能在 OpenGL 窗口恰好铺满屏幕时绕过桌面合成。
+                    bounds = bounds.adjusted(0, 0, 0, -1)
+                self.setGeometry(bounds)
         elif not enabled and self._windowed_geometry is not None:
             self.setGeometry(self._windowed_geometry)
             self._windowed_geometry = None

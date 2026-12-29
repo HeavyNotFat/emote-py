@@ -1,7 +1,8 @@
 import sys
 from pathlib import Path
 
-from PyQt5.QtGui import QCursor
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QCursor, QWheelEvent, QKeyEvent
 
 ROOT = Path(__file__).resolve().parent.parent
 if __package__:
@@ -23,12 +24,32 @@ class DesktopPetEmote(_TransparentEmoteWindow):
         )
         super().__init__(emote, parent)
         self.setWindowTitle("emote-py for desktop pet")
+        self.showFullScreen()
+
+        self.is_ctrl_pressed = False
 
     def paintGL(self) -> None:
         if self.emote_model.mouse_follow_enabled:
             local = self.mapFromGlobal(QCursor.pos())
             self.emote_model.SetMousePosition(local.x(), local.y())
         super().paintGL()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key_Left:
+            self.is_ctrl_pressed = True
+        super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event, /):
+        if self.is_ctrl_pressed and event.key() == Qt.Key_Left:
+            self.is_ctrl_pressed = False
+        super().keyReleaseEvent(event)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if event.angleDelta().y() > 0:
+            self.emote_model.SetScale(self.emote_model.scale + 0.01)
+        else:
+            self.emote_model.SetScale(self.emote_model.scale - 0.01)
+        super().wheelEvent(event)
 
 
 if __name__ == "__main__":
