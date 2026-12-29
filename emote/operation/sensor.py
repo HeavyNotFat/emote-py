@@ -58,16 +58,16 @@ class MouseFollowSystem:
         self._current: dict[str, float] = {}
 
     @property
-    def Enabled(self) -> bool:
+    def enabled(self) -> bool:
         """返回指针跟随系统是否启用。"""
         return self._enabled
 
     @property
-    def Targets(self) -> dict[str, float]:
+    def targets(self) -> dict[str, float]:
         """返回最近一次计算出的目标参数值。"""
         return self._targets
 
-    def Reset(self, metadata: dict[str, Any] | None = None) -> None:
+    def _reset(self, metadata: dict[str, Any] | None = None) -> None:
         """读取模型的视线、头部和身体参数范围并清空指针状态。
 
         :param metadata: PSB 的 metadata 字典；None 表示清空规则
@@ -99,7 +99,7 @@ class MouseFollowSystem:
         self._targets = {}
         self._current = {}
 
-    def SetEnable(self, enabled: bool) -> bool:
+    def _set_enabled(self, enabled: bool) -> bool:
         """打开或关闭指针跟随。
 
         启用时直接把当前值同步到已有目标；之后指针变化由 :meth:`Update` 平滑。
@@ -112,19 +112,21 @@ class MouseFollowSystem:
             return False
         self._enabled = enabled
         if enabled:
-            self._current = dict(self._targets) if self._targets else {}
+            self._current = self._targets.copy()
         return True
 
-    def SetPointer(self, x: float, y: float) -> None:
+    def _set_pointer(self, x: float, y: float) -> None:
         """设置视口内的指针位置；目标值会在 Update() 中平滑接近。
 
         :param x: 视口逻辑像素的 x 坐标
         :param y: 视口逻辑像素的 y 坐标
         """
-        self._pointer = (float(x), float(y))
-        self._update_targets()
+        pointer = (float(x), float(y))
+        if pointer != self._pointer:
+            self._pointer = pointer
+            self._update_targets()
 
-    def SetViewport(
+    def _set_viewport(
         self, width: float, height: float, origin_x: float, origin_y: float
     ) -> None:
         """设置视口尺寸和视线原点。
@@ -134,17 +136,21 @@ class MouseFollowSystem:
         :param origin_x: 视线中心的视口 x 坐标
         :param origin_y: 视线中心的视口 y 坐标
         """
-        self._half_extents = (max(float(width) / 2.0, 1.0), max(float(height) / 2.0, 1.0))
-        self._origin = (float(origin_x), float(origin_y))
-        self._update_targets()
+        half_extents = (max(float(width) / 2.0, 1.0), max(float(height) / 2.0, 1.0))
+        origin = (float(origin_x), float(origin_y))
+        if (half_extents, origin) != (self._half_extents, self._origin):
+            self._half_extents = half_extents
+            self._origin = origin
+            if self._pointer is not None:
+                self._update_targets()
 
-    def Update(self, seconds: float) -> bool:
+    def _update(self, seconds: float) -> bool:
         """按经过时间把当前参数平滑到目标值。
 
         :param seconds: 经过的秒数
         :returns: 当前参数是否仍在变化
         """
-        if not self._enabled:
+        if not self._enabled or self._pointer is None:
             return False
         dt = float(seconds)
         if dt <= 0.0:
@@ -158,20 +164,25 @@ class MouseFollowSystem:
             value = current + (target - current) * factor
             if abs(value - target) < 0.002:
                 value = target
-            if abs(value - current) > 1e-9:
+            if label not in self._current or abs(value - current) > 1e-9:
                 changed = True
             self._current[label] = value
         return changed
 
-    def Apply(self, parameters: dict[str, float]) -> None:
+    def _apply(self, parameters: dict[str, float]) -> None:
         """把平滑后的指针跟随值写入参数字典。
 
         :param parameters: 当前生效参数，会被原地修改
         """
-        if not self._enabled:
-            return
-        for label, value in self._current.items():
-            parameters[label] = value
+        if self._enabled:
+            parameters.update(self._current)
+
+    Reset = _reset
+    SetEnable = _set_enabled
+    SetPointer = _set_pointer
+    SetViewport = _set_viewport
+    Update = _update
+    Apply = _apply
 
     def _update_targets(self) -> None:
         """根据当前指针、视口范围和幅度设置重新计算目标值。"""

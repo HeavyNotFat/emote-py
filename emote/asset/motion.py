@@ -34,7 +34,7 @@ class Timeline:
         """返回时间轴总帧数。"""
         return max(self.last_time if self.last_time >= 0 else self.end_frame, 0.0)
 
-    def SampleTime(self, frame: float) -> float:
+    def _sample_time(self, frame: float) -> float:
         """将时间轴帧限制在有效范围内，循环时间轴会回绕。
 
         :param frame: 输入的时间轴帧
@@ -56,7 +56,7 @@ class Timeline:
         :param frame: 时间轴帧
         :returns: 该帧的参数值字典
         """
-        frame = self.SampleTime(frame)
+        frame = self._sample_time(frame)
         result: dict[str, float] = {}
 
         for label, values in self.tracks.items():
@@ -65,13 +65,13 @@ class Timeline:
 
         return result
 
-    def ApplyTo(self, target: dict[str, float], frame: float) -> None:
+    def _apply_to(self, target: dict[str, float], frame: float) -> None:
         """把时间轴采样结果就地应用到参数字典。
 
         :param target: 要更新的基础参数
         :param frame: 时间轴帧
         """
-        frame = self.SampleTime(frame)
+        frame = self._sample_time(frame)
 
         for label, values in self.tracks.items():
             end = self.track_ends.get(label, self.end_frame)
@@ -79,6 +79,9 @@ class Timeline:
             initial = 0.0 if self.diff else target.get(label, 0.0)
             value = _sample_scalar_track(values, end, frame, initial)
             target[label] = target.get(label, 0.0) + value if self.diff else value
+
+    SampleTime = _sample_time
+    ApplyTo = _apply_to
 
 
 def _number(value: Any, default: float = 0.0) -> float:

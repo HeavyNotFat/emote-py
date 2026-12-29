@@ -6,6 +6,7 @@ import numpy as np
 from OpenGL import GL
 
 _UNLOADED_SENTINEL = object()
+_DEFAULT_BACKGROUND = (24, 28, 38, 255)
 
 
 class GLBase:
@@ -17,7 +18,7 @@ class GLBase:
     VERTEX_SHADER = ""
     FRAGMENT_SHADER = ""
 
-    def __init__(self) -> None:
+    def __init__(self, *, background: tuple[int, ...] | None = _DEFAULT_BACKGROUND) -> None:
         """创建空的 OpenGL 资源和视图状态。"""
         # GL 对象；0 表示尚未创建。
         self._gl_ready = False
@@ -43,20 +44,20 @@ class GLBase:
         self._width = 640
         self._height = 480
         self._dpr = 1.0
-        self._background = (24, 28, 38, 255)
+        self._set_background(background)
 
     @property
-    def IsInitialized(self) -> bool:
+    def is_initialized(self) -> bool:
         """着色器程序和缓冲区是否已经创建。"""
         return self._gl_ready
 
     @property
-    def VertexCount(self) -> int:
+    def vertex_count(self) -> int:
         """暂存顶点数组中等待下一帧绘制的顶点数量。"""
         return len(self._vertex_data)
 
     @property
-    def DrawCalls(self) -> int:
+    def draw_calls(self) -> int:
         """下一帧要提交的绘制批次数。"""
         return len(self._batches)
 
@@ -69,19 +70,24 @@ class GLBase:
         :param height: 逻辑高度
         :param device_pixel_ratio: 帧缓冲相对逻辑尺寸的缩放倍率
         """
-        self._width = max(1, int(width))
-        self._height = max(1, int(height))
+        size = (max(1, int(width)), max(1, int(height)))
+        if size != (self._width, self._height):
+            self._width, self._height = size
+            self._pose_dirty = True
         self._dpr = max(0.1, float(device_pixel_ratio))
-        self._pose_dirty = True
 
-    def SetBackground(self, color: tuple[int, ...]) -> None:
+    def _set_background(self, color: tuple[int, ...] | None = None) -> None:
         """设置背景 RGBA 颜色。
 
-        透明清屏可传入 ``(0, 0, 0, 0)``；窗口级的 alpha surface 与透明属性必须由宿主配置。
+        传入 None 请求透明清屏；顶层窗口必须提供 alpha 通道和透明合成。
 
-        :param color: 由 0..255 分量组成的 RGB 或 RGBA 元组
+        :param color: 由 0..255 分量组成的 RGB 或 RGBA 元组，或 None
         :raises ValueError: 分量数量或范围无效时抛出
         """
+        if color is None:
+            self._background = (0, 0, 0, 0)
+            return
+
         values = tuple(int(component) for component in color)
         if len(values) == 3:
             values += (255,)
@@ -91,7 +97,9 @@ class GLBase:
 
         self._background = values
 
-    def Initialize(self) -> None:
+    SetBackground = _set_background
+
+    def _initialize(self) -> None:
         """在当前 OpenGL 3.3 Core 上下文中创建着色器程序、VAO、VBO 和纹理。"""
         if self._gl_ready:
             return
@@ -123,7 +131,9 @@ class GLBase:
         self._uploaded_version = -1
         self._ensure_textures_current()
 
-    def Release(self) -> None:
+    Initialize = _initialize
+
+    def _release(self) -> None:
         """释放当前上下文拥有的 OpenGL 资源。"""
         if not self._gl_ready:
             return
@@ -145,10 +155,14 @@ class GLBase:
         self._uploaded_version = -1
         self._texture_token_value = _UNLOADED_SENTINEL
 
-    def Draw(self) -> None:
+    def Release(self) -> None:
+        """释放当前上下文拥有的 OpenGL 资源。"""
+        self._release()
+
+    def _draw(self) -> None:
         """向当前 OpenGL 帧缓冲绘制一帧。"""
         if not self._gl_ready:
-            self.Initialize()
+            self._initialize()
 
         if self._pose_dirty:
             self._rebuild_geometry()
@@ -161,13 +175,16 @@ class GLBase:
             max(1, int(self._height * self._dpr)),
         )
         r, g, b, a = self._background
-        GL.glClearColor(r / 255.0, g / 255.0, b / 255.0, a / 255.0)
+        alpha = a / 255.0
+        # 混合后的帧缓冲使用预乘 alpha；清屏色必须遵循同一约定。
+        rgb_factor = alpha / 255.0
+        GL.glClearColor(r * rgb_factor, g * rgb_factor, b * rgb_factor, alpha)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT)
 
         # 模型切换后延迟上传纹理；首次 Initialize() 后的 Draw() 也会走这里。
         self._ensure_textures_current()
 
-        if self.VertexCount == 0 or not self._texture_ids:
+        if not self.vertex_count or not self._texture_ids:
             return
 
         # 每个批次前只需绑定一次公共程序和 uniform。
@@ -198,6 +215,10 @@ class GLBase:
         GL.glBindVertexArray(0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
         GL.glUseProgram(0)
+
+    def Draw(self) -> None:
+        """只绘制当前姿态，不推进时间轴或自动效果。"""
+        self._draw()
 
     def _rebuild_geometry(self) -> None:
         """为下一次绘制构建顶点和批次，由子类实现。"""

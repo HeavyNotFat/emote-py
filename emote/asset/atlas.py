@@ -126,7 +126,7 @@ class AtlasCollection:
         if not self.atlases:
             raise AtlasError("PSB have not decryptable RGBA8 image collections")
 
-    def Find(self, source: str, name: str) -> tuple[int, Icon] | None:
+    def _find(self, source: str, name: str) -> tuple[int, Icon] | None:
         """查找图标切片。先按 source 匹配，找不到时再按图标名在其他图集中回退查找。
 
         :param source: PSB 图集源名
@@ -144,3 +144,5 @@ class AtlasCollection:
             return fallback, self.atlases[fallback].icons[name]
 
         return None
+
+    Find = _find

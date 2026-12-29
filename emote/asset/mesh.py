@@ -13,7 +13,7 @@ from .geometry import _layer_channels, _LayerMesh, _mesh_patch, _Transform
 from .motion import (
     EmoteModelError, Timeline, _field, _frame_icon, _number, _parameter_frame, _select_frame, _whole,
 )
-from .psb import PsbDocument, PsbError, ReadPsb
+from .psb import PsbDocument, PsbError, ReadPsb as _read_psb
 
 DEFAULT_MAX_DEPTH = 256
 
@@ -69,7 +69,7 @@ class EmoteModel:
         if self.max_depth < 1:
             raise ValueError("max_depth must be at least 1")
         try:
-            self.document: PsbDocument = ReadPsb(self.path)
+            self.document: PsbDocument = _read_psb(self.path)
         except (OSError, PsbError) as exc:
             raise EmoteModelError(f"cannot read PSB: {exc}") from exc
 
@@ -198,7 +198,7 @@ class EmoteModel:
         motion = motions.get(name)
         return motion if isinstance(motion, dict) else None
 
-    def TimelineIndex(self, label: str | None) -> int | None:
+    def _timeline_index(self, label: str | None = None) -> int | None:
         """返回时间轴标签对应的索引。
 
         :param label: 时间轴标签或 None
@@ -214,7 +214,7 @@ class EmoteModel:
 
         raise EmoteModelError(f"timeline not found: {label}")
 
-    def ComputeParameters(
+    def _compute_parameters(
         self,
         timeline_index: int | None,
         timeline_frame: float,
@@ -230,11 +230,11 @@ class EmoteModel:
         result = {str(name): float(value) for name, value in (parameters or {}).items()}
         if timeline_index is not None:
             timeline = self.timelines[timeline_index]
-            timeline.ApplyTo(result, timeline_frame)
+            timeline._apply_to(result, timeline_frame)
 
         return result
 
-    def Evaluate(
+    def _evaluate(
         self,
         base_frame: float,
         *,
@@ -253,7 +253,7 @@ class EmoteModel:
         :returns: 按深度和优先级排序的绘制项
         """
         evaluation = _Evaluation(
-            self.ComputeParameters(timeline_index, timeline_frame, parameters), anchors
+            self._compute_parameters(timeline_index, timeline_frame, parameters), anchors
         )
 
         self._visit_motion(
@@ -435,7 +435,7 @@ class EmoteModel:
             if patch is not None:
                 bounds = _blank_bounds(icon_name)
         else:
-            found = self._atlas_collection.Find(source, icon_name)
+            found = self._atlas_collection._find(source, icon_name)
             if found is not None:
                 atlas_index, icon = found
                 if icon.width > 0 and icon.height > 0:
@@ -544,7 +544,7 @@ class EmoteModel:
         evaluation.priorities.append(len(evaluation.priorities))
 
     @staticmethod
-    def UnscaledBounds(draws: list[DrawItem]) -> tuple[float, float, float, float] | None:
+    def _unscaled_bounds(draws: list[DrawItem]) -> tuple[float, float, float, float] | None:
         """返回绘制列表的模型空间边界。
 
         :param draws: 已求值的绘制项
@@ -556,3 +556,8 @@ class EmoteModel:
         boxes = [(float(item.vertices[:, 0].min()), float(item.vertices[:, 1].min()),
                   float(item.vertices[:, 0].max()), float(item.vertices[:, 1].max())) for item in draws]
         return min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
+
+    TimelineIndex = _timeline_index
+    ComputeParameters = _compute_parameters
+    Evaluate = _evaluate
+    UnscaledBounds = _unscaled_bounds

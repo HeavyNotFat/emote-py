@@ -49,11 +49,11 @@ class BlinkSystem:
         self._rng = rng if rng is not None else random.Random()
 
     @property
-    def Enabled(self) -> bool:
+    def enabled(self) -> bool:
         """返回自动眨眼系统是否启用。"""
         return self._enabled
 
-    def Reset(self, metadata: dict[str, Any] | None = None) -> None:
+    def _reset(self, metadata: dict[str, Any] | None = None) -> None:
         """重新读取 eyeControl 配置并重置眨眼计时器。
 
         :param metadata: PSB 的 metadata 字典；None 表示清空规则
@@ -77,7 +77,7 @@ class BlinkSystem:
             ))
         self._reset_states()
 
-    def SetEnable(self, enabled: bool) -> bool:
+    def _set_enabled(self, enabled: bool) -> bool:
         """打开或关闭自动眨眼；开关变化时重置眨眼阶段。
 
         :param enabled: 是否启用自动眨眼
@@ -90,7 +90,7 @@ class BlinkSystem:
         self._reset_states()
         return True
 
-    def Update(self, seconds: float) -> bool:
+    def _update(self, seconds: float) -> bool:
         """按真实经过秒数推进眨眼状态。
 
         :param seconds: 经过的秒数，内部按 60 Hz 的 tick 推进
@@ -109,7 +109,7 @@ class BlinkSystem:
                 changed = True
         return changed
 
-    def Apply(self, parameters: dict[str, float]) -> None:
+    def _apply(self, parameters: dict[str, float]) -> None:
         """把眨眼结果叠加到参数字典中的受控标签上。
 
         :param parameters: 已经在时间轴和手工覆盖之后的生效参数
@@ -136,6 +136,11 @@ class BlinkSystem:
             low = control.interval_min
             high = control.interval_max
             control.timer = self._rng.uniform(low, high) if low != high else low
+
+    Reset = _reset
+    SetEnable = _set_enabled
+    Update = _update
+    Apply = _apply
 
 
 def _number(value: Any, default: float = 0.0) -> float:

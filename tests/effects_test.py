@@ -30,7 +30,7 @@ class BlinkTests(unittest.TestCase):
     def test_blink_closes_and_reopens_then_disable_stops_it(self) -> None:
         system = BlinkSystem(random.Random(42))
         system.Reset(self.model.metadata)
-        self.assertFalse(system.Enabled)
+        self.assertFalse(system.enabled)
         self.assertTrue(system.SetEnable(True))
 
         values: list[float] = []
@@ -66,24 +66,24 @@ class MouseFollowTests(unittest.TestCase):
     def test_pointer_mapping_uses_reduced_normalized_amplitudes(self) -> None:
         system = MouseFollowSystem()
         system.Reset(self.model.metadata)
-        self.assertFalse(system.Enabled)
+        self.assertFalse(system.enabled)
         system.SetViewport(180.0, 180.0, 0.0, 0.0)
         system.SetPointer(90.0, 0.0)
         system.SetEnable(True)
 
-        self.assertAlmostEqual(system.Targets["face_eye_LR"], 12.0)
-        self.assertAlmostEqual(system.Targets["head_LR"], 16.0)
-        self.assertAlmostEqual(system.Targets["head_slant"], 5.0)
-        self.assertAlmostEqual(system.Targets["body_LR"], 6.0)
+        self.assertAlmostEqual(system.targets["face_eye_LR"], 12.0)
+        self.assertAlmostEqual(system.targets["head_LR"], 16.0)
+        self.assertAlmostEqual(system.targets["head_slant"], 5.0)
+        self.assertAlmostEqual(system.targets["body_LR"], 6.0)
 
         system.SetPointer(90.0, 90.0)
-        self.assertAlmostEqual(system.Targets["face_eye_UD"], 12.0)
-        self.assertAlmostEqual(system.Targets["head_UD"], 16.0)
-        self.assertAlmostEqual(system.Targets["body_UD"], 6.0)
+        self.assertAlmostEqual(system.targets["face_eye_UD"], 12.0)
+        self.assertAlmostEqual(system.targets["head_UD"], 16.0)
+        self.assertAlmostEqual(system.targets["body_UD"], 6.0)
         system.SetPointer(-500.0, 0.0)
-        self.assertAlmostEqual(system.Targets["face_eye_LR"], -12.0)
-        self.assertAlmostEqual(system.Targets["head_LR"], -16.0)
-        self.assertAlmostEqual(system.Targets["head_slant"], -5.0)
+        self.assertAlmostEqual(system.targets["face_eye_LR"], -12.0)
+        self.assertAlmostEqual(system.targets["head_LR"], -16.0)
+        self.assertAlmostEqual(system.targets["head_slant"], -5.0)
 
     def test_current_value_eases_toward_target(self) -> None:
         system = MouseFollowSystem()
@@ -108,8 +108,8 @@ class MouseFollowTests(unittest.TestCase):
         gl = EmoteGL()
         gl.Resize(640, 720)
         gl.LoadModel(MODEL_PATH)
-        self.assertFalse(gl.MouseFollowEnabled)
-        gl.SetMouseFollowEnable(True)
+        self.assertFalse(gl.mouse_follow_enabled)
+        gl.SetMouseFollow()
         gl.SetMousePosition(410.0, 360.0)
         for _ in range(120):
             gl.Advance(1.0 / 60.0)
@@ -126,7 +126,7 @@ class MouseFollowTests(unittest.TestCase):
         self.assertEqual(gl._last_pose_parameters["head_LR"], -30.0)
 
         gl.ClearParameter()
-        gl.SetMouseFollowEnable(False)
+        gl.SetMouseFollow(False)
         gl._rebuild_geometry()
         self.assertNotIn("face_eye_LR", gl._last_pose_parameters)
 
@@ -169,9 +169,9 @@ class PhysicsTests(unittest.TestCase):
         gl = EmoteGL()
         gl.Resize(640, 720)
         gl.LoadModel(MODEL_PATH)
-        self.assertFalse(gl.PhysicsSystemEnabled)
-        gl.SetPhysicsSystemEnable(True)
-        self.assertTrue(gl.PhysicsSystemEnabled)
+        self.assertFalse(gl.physics_enabled)
+        gl.SetPhysics()
+        self.assertTrue(gl.physics_enabled)
         gl.SetTimeline("sample_00")
         gl.SeekTimeline(20.0)
 
@@ -179,15 +179,15 @@ class PhysicsTests(unittest.TestCase):
             self.assertTrue(gl.Advance(1.0 / 60.0))
             gl._rebuild_geometry()
 
-        self.assertTrue(any(abs(value) > 0.01 for value in gl._physics.Outputs.values()))
+        self.assertTrue(any(abs(value) > 0.01 for value in gl._physics.outputs.values()))
         self.assertNotEqual(gl._last_pose_parameters.get("bust_UD", 0.0), 0.0)
         gl.SetParameter("bust_UD", 1.25)
         gl._rebuild_geometry()
         self.assertEqual(gl._last_pose_parameters["bust_UD"], 1.25)
         gl.ClearParameter()
-        gl.SetPhysicsSystemEnable(False)
+        gl.SetPhysics(False)
         gl._rebuild_geometry()
-        self.assertFalse(gl.PhysicsSystemEnabled)
+        self.assertFalse(gl.physics_enabled)
         self.assertNotIn("bust_UD", gl._last_pose_parameters)
 
 
@@ -196,15 +196,15 @@ class SwitchTests(unittest.TestCase):
     def test_new_systems_default_to_disabled(self) -> None:
         gl = EmoteGL()
         gl.LoadModel(MODEL_PATH)
-        self.assertFalse(gl.PhysicsSystemEnabled)
-        self.assertFalse(gl.MouseFollowEnabled)
-        self.assertFalse(gl.BlinkEyeEnabled)
-        gl.SetPhysicsSystemEnable(True)
-        gl.SetMouseFollowEnable(True)
-        gl.SetBlinkEyeEnable(True)
-        self.assertTrue(gl.PhysicsSystemEnabled)
-        self.assertTrue(gl.MouseFollowEnabled)
-        self.assertTrue(gl.BlinkEyeEnabled)
+        self.assertFalse(gl.physics_enabled)
+        self.assertFalse(gl.mouse_follow_enabled)
+        self.assertFalse(gl.blink_enabled)
+        gl.SetPhysics()
+        gl.SetMouseFollow()
+        gl.SetBlink()
+        self.assertTrue(gl.physics_enabled)
+        self.assertTrue(gl.mouse_follow_enabled)
+        self.assertTrue(gl.blink_enabled)
 
     def test_clear_and_reload_reset_pose_but_keep_effects_enabled(self) -> None:
         gl = EmoteGL()
@@ -212,22 +212,22 @@ class SwitchTests(unittest.TestCase):
         gl.SetTimeline(0)
         gl.SetParameter("test_override", 15.0)
         gl.SetMousePosition(400.0, 300.0)
-        gl.SetPhysicsSystemEnable(True)
-        gl.SetMouseFollowEnable(True)
-        gl.SetBlinkEyeEnable(True)
+        gl.SetPhysics()
+        gl.SetMouseFollow()
+        gl.SetBlink()
 
         gl.ClearModel()
         self.assertIsNone(gl.Stats())
-        self.assertEqual((gl.VertexCount, gl.DrawCalls), (0, 0))
+        self.assertEqual((gl.vertex_count, gl.draw_calls), (0, 0))
 
         gl.LoadModel(MODEL_PATH)
-        self.assertGreater(gl.VertexCount, 0)
-        self.assertIsNone(gl.TimelineIndex)
+        self.assertGreater(gl.vertex_count, 0)
+        self.assertIsNone(gl.timeline_index)
         self.assertNotIn("test_override", gl._last_pose_parameters)
-        self.assertFalse(gl._mouse_follow.Targets)
-        self.assertTrue(gl.PhysicsSystemEnabled)
-        self.assertTrue(gl.MouseFollowEnabled)
-        self.assertTrue(gl.BlinkEyeEnabled)
+        self.assertFalse(gl._mouse_follow.targets)
+        self.assertTrue(gl.physics_enabled)
+        self.assertTrue(gl.mouse_follow_enabled)
+        self.assertTrue(gl.blink_enabled)
 
 
 if __name__ == "__main__":

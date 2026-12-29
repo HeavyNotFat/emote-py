@@ -51,11 +51,15 @@ python -m pip install -e ".[test]"
 ## 快速上手
 
 ```python
-import emote
+from emote import EmoteGL
 
-gl = emote.EmoteGL()
-model = emote.EmoteModel(r"path/to/home")
+gl = EmoteGL("examples/chara.psb", timeline="sample_00")
+gl.Resize(640, 720)
+gl.SetRotation(15)
+gl.SetScale(1.2)
 ```
+
+宿主在 OpenGL 绘制回调中每帧调用 `gl.Render()` 即可；它会自动计时并在首帧初始化 OpenGL 资源。
 
 `emote` 包导出以下公开 API：
 
@@ -77,61 +81,9 @@ model = emote.EmoteModel(r"path/to/home")
 
 它假定调用线程已经拥有当前可用的 OpenGL 3.3 Core 上下文（或支持 GLSL 3.3 Core 的兼容上下文）。
 
-所有 OpenGL 操作，包括 `Initialize()`、`Draw()` 和 `Release()`，都必须在关联的 OpenGL 上下文的生命周期内执行。
-
-### 推荐执行顺序
-
-```text
-Initialize
-    ↓
-Resize
-    ↓
-LoadModel
-    ↓
-SetTimeline / PlayTimeline
-    ↓
-Advance
-    ↓
-Draw
-    ↓
-Release
-```
-
-### 最小渲染示例
-
-```python
-import time
-from emote import EmoteGL
-
-gl = EmoteGL()
-
-gl.Initialize()
-gl.Resize(width, height, dpr)
-gl.SetBackground((24, 28, 38, 255))
-
-gl.LoadModel(r"/path/to/home")
-gl.SetTimeline("sample_00")
-gl.SeekTimeline(24.0)
-gl.SetParameter("head_UD", 30.0)
-
-last = time.perf_counter()
-
-
-def on_frame():
-    global last
-
-    now = time.perf_counter()
-    gl.Advance(now - last)
-    gl.Draw()
-    last = now
-
-
-gl.Release()
-```
-
-如果 OpenGL 资源尚未初始化，`Draw()` 会自动完成初始化。
-
-几何数据通过脏标记与版本跟踪按需重建。在没有改变求值后姿态、也没有启用自动效果的情况下调用 `Advance()`，不会触发不必要的几何重建。
+`Render()`、`Draw()`、`Initialize()` 和 `Release()` 必须在关联的 OpenGL 上下文已绑定时调用。
+推荐顺序：构造 `EmoteGL(path, timeline=...)` → 在尺寸回调中调用 `Resize()` → 每帧 `Render()` → 关闭前 `Release()`。
+如需固定步长，调用 `Render(seconds)`；需要把动画更新和渲染分开时，用 `Advance(seconds)` 与 `Draw()`，不要同一帧再调 `Render()`。
 
 ## 生命周期与基础渲染
 
@@ -141,15 +93,17 @@ gl.Release()
 |-------------------------------------------------|---------------------------------------------|
 | `Initialize()`                                  | 创建着色器程序、VAO、VBO 和纹理资源。需要存在当前可用的 OpenGL 上下文。 |
 | `Resize(width, height, device_pixel_ratio=1.0)` | 更新逻辑视口尺寸与设备像素比。视口与投影会在下一次 `Draw()` 时更新。     |
-| `SetBackground(color)`                          | 设置背景颜色。接受分量取值范围为 `0..255` 的 RGB 或 RGBA 元组。  |
-| `Draw()`                                        | 向当前绑定的帧缓冲渲染一帧。                              |
+| `SetBackground(color=None)`                     | 接受 `0..255` 的 RGB 或 RGBA 元组；`None` 表示透明。 |
+| `Draw()`                                        | 仅绘制当前姿态，不推进动画。 |
 | `Release()`                                     | 释放纹理、缓冲区、VAO 和着色器程序。                        |
+
+`EmoteGL.Render(seconds=None)` 将动画更新与绘制合成一次调用。省略秒数时首帧不推进，后续自动计时，单步最多 0.1 秒。
 
 ## 模型管理
 
 | 方法                | 说明                                                                                  |
 |-------------------|-------------------------------------------------------------------------------------|
-| `LoadModel(path)` | 加载 `.psb` 模型，切换到其默认姿态，并重置时间轴、参数、缩放与平移。返回一个 `EmoteModel` 实例。                         |
+| `LoadModel(path, *, timeline=None)` | 加载 `.psb` 模型并重置姿态参数与视图。传入时间轴索引或标签可立即播放。返回 `EmoteModel`。 |
 | `ClearModel()`    | 卸载当前模型，同时保留 OpenGL 资源。其后的绘制调用仅清空帧缓冲。                                                |
 | `Stats()`         | 返回 `(atlas_count, layer_count, vertex_count, last_evaluation_ms)`；若未加载模型则返回 `None`。 |
 
@@ -170,7 +124,7 @@ gl.Release()
 | `PlayTimeline(index_or_label=None, restart=True)` | 选择并开始播放某个时间轴。若传入 `None`，则使用当前选中的时间轴。              |
 | `SetPlaying(playing)`                             | 暂停或恢复播放。对已播放到结尾的非循环时间轴恢复播放时，会从头重新开始。              |
 | `SetSpeed(speed)`                                 | 设置播放速度倍率。负值会被钳制为 0。                               |
-| `Advance(seconds)`                                | 按经过的真实时间推进时间轴与已启用的自动效果，内部以 60 FPS 将秒数换算为帧数。返回是否需要重绘。 |
+| `Advance(seconds=None)`                           | 只推进时间轴和自动效果，返回是否需要重绘；省略秒数时自动计时。 |
 
 ### 时间轴求值
 
@@ -180,7 +134,7 @@ gl.Release()
 
 插值系统还通过 `easing` 指数支持缓动效果。
 
-`Advance()` 不会等待真实时间的 60 FPS 计时器，而是由应用程序提供相邻帧之间实际经过的时间。
+60 FPS 是时间轴的换算单位，不是刷新频率；宿主仍负责安排绘制回调。
 
 示例：
 
@@ -220,34 +174,33 @@ gl.ClearParameter()
 
 | 方法               | 说明                                         |
 |------------------|--------------------------------------------|
-| `FitView()`      | 依据模型的角色包围范围将其适配到视口，并重置缩放与平移。               |
+| `FitView()`      | 把模型适配到视口，重置旋转、缩放与平移。 |
+| `SetRotation(degrees)` | 设置绕模型中心的绝对角度；正值顺时针，`0` 恢复朝向。 |
+| `SetScale(scale)` | 设置相对于自动适配尺寸的绝对倍率。`1` 为原大小，`0.5` 为一半；需为有限正数。 |
 | `PanBy(dx, dy)`  | 按指定的视口像素偏移量平移视图。                           |
-| `ZoomBy(factor)` | 以视口中心为基准缩放视图。倍率必须大于 0，支持的缩放范围为 `0.1..8.0`。 |
+| `ZoomBy(factor)` | 在当前倍率上相对缩放，结果限制在 `0.1..8.0`。 |
 
 ## 物理、指针跟随与自动眨眼
 
-三个操作功能位于 `emote.operation`，默认全部关闭，可分别开关：`emote.operation.physics`（`PhysicsSystem`）、`emote.operation.sensor`（`MouseFollowSystem`）和 `emote.operation.automation`（`BlinkSystem`）。
+三个效果默认关闭。可在构造时传入 `mouse_follow=True`、`blink=True` 或 `physics=True`，也可在运行时切换：
 
 | 方法 | 说明 |
 | --- | --- |
-| `SetPhysicsSystemEnable(enabled)` | 启用胸部、头发与配件的弹簧及两段摆锤物理模拟。 |
-| `SetMouseFollowEnable(enabled)` | 启用指针跟随映射。 |
-| `SetMousePosition(x, y)` | 设置指针在视口中的逻辑像素坐标，与鼠标事件坐标一致。 |
-| `SetBlinkEyeEnable(enabled)` | 根据模型的 `eyeControl` 元数据启用自动眨眼。 |
+| `SetPhysics(enabled=True)` | 切换胸部、头发与配件的物理模拟。 |
+| `SetMouseFollow(enabled=True)` | 切换指针跟随，坐标由宿主提供。 |
+| `SetMousePosition(x, y)` | 传入相对于视口左上角的逻辑像素坐标。 |
+| `SetBlink(enabled=True)` | 切换自动眨眼。 |
 
-只读状态：`PhysicsSystemEnabled`、`MouseFollowEnabled`、`BlinkEyeEnabled`。
+只读状态：`physics_enabled`、`mouse_follow_enabled`、`blink_enabled`。原有三个长名称开关方法仍可调用。
 
 ```python
-gl.SetMousePosition(event.x(), event.y())
-gl.SetMouseFollowEnable(True)
-gl.SetBlinkEyeEnable(True)
-gl.SetPhysicsSystemEnable(True)
-
-gl.Advance(seconds)
-gl.Draw()
+gl.SetMouseFollow()
+gl.SetBlink()
+gl.SetPhysics()
 ```
 
-指针跟随以视口中心（加平移）为原点，映射到模型的 `face_eye_*`、`head_*` 和 `body_*` 参数；偏移先按视口半宽、半高归一化，使用更小的幅度，并在 `Advance()` 中以指数平滑逐渐接近目标。自动眨眼依据 `eyeControl`（`blinkIntervalMin/Max`、`blinkFrameCount`、`beginFrame`、`endFrame`）调整 `face_eye_open`。物理系统读取 `bustControl`、`hairControl`、`partsControl`，并从当前姿态采样 `baseLayer` 锚点。即使时间轴暂停，`Advance()` 仍会推进物理、指针缓动和眨眼；它们遵循 `SetSpeed()` 的倍率。`SetParameter()` 的手工覆盖最后生效；`LoadModel()` 会重置模拟状态但保留各开关的启用值。
+鼠标移动时由宿主调用 `SetMousePosition(x, y)`。如果拿到的是屏幕坐标，先转换成视口坐标；逻辑坐标不需要乘设备像素比。`Render()` 或 `Advance()` 会平滑跟随最后一次传入的位置，库不主动读取系统光标。
+暂停时间轴不会停止效果；将播放速度设为 0 才会冻结更新。`SetParameter()` 的手工覆盖优先于自动效果。
 
 操作示例见 [examples/pyqt5_operation.py](examples/pyqt5_operation.py)，按 `P`、`M`、`B` 可分别切换物理、指针跟随和自动眨眼。透明无边框窗口单独放在 [examples/pyqt5_translucent_background.py](examples/pyqt5_translucent_background.py)，两者互不混用。
 
@@ -260,25 +213,25 @@ gl.Draw()
 | `model`            | `EmoteModel \| None` | 当前加载的模型。                  |
 | `timelines`        | `list[Timeline]`     | 当前模型中可用的全部时间轴。            |
 | `timeline`         | `Timeline \| None`   | 当前选中的时间轴。                 |
-| `TimelineIndex`    | `int \| None`        | 所选时间轴的索引。为 `None` 表示默认姿态。 |
-| `TimelinePosition` | `float`              | 当前时间轴位置（以帧为单位）。           |
-| `IsPlaying`        | `bool`               | 时间轴播放是否处于活动状态。            |
+| `timeline_index`   | `int \| None`        | 所选时间轴的索引。为 `None` 表示默认姿态。 |
+| `timeline_position` | `float`             | 当前时间轴位置（以帧为单位）。 |
+| `is_playing`       | `bool`               | 时间轴播放是否处于活动状态。 |
 | `speed`            | `float`              | 播放速度倍率，可读可写。              |
 
 ### 渲染状态
 
 | 属性                 | 类型      | 说明                       |
 |--------------------|---------|--------------------------|
-| `LastEvaluationMS` | `float` | 最近一次几何重建所消耗的 CPU 时间（毫秒）。 |
-| `IsInitialized`    | `bool`  | OpenGL 资源是否已初始化。         |
-| `VertexCount`      | `int`   | 当前缓冲区中的顶点数量。             |
-| `DrawCalls`        | `int`   | 当前缓冲区中的渲染批次数量。           |
+| `last_evaluation_ms` | `float` | 最近一次几何重建所消耗的 CPU 时间（毫秒）。 |
+| `is_initialized`   | `bool`  | OpenGL 资源是否已初始化。 |
+| `vertex_count`     | `int`   | 当前缓冲区中的顶点数量。 |
+| `draw_calls`       | `int`   | 当前缓冲区中的渲染批次数量。 |
+| `max_depth`        | `int`   | 图层与运动树允许的最大递归深度。 |
+| `scale`、`rotation` | `float` | 当前缩放倍率和旋转角度。 |
 
 **命名约定：**
 
-公开方法与多单词属性采用 PascalCase 命名，单个单词的属性保持小写。
-
-请注意，`TimelineIndex` 是一个表示当前所选时间轴索引的属性。
+只有公开调用方法使用 PascalCase。状态属性、参数和内部实现使用 `snake_case`。旧的状态属性需迁移，例如 `gl.IsPlaying` 改为 `gl.is_playing`，`gl.TimelinePosition` 改为 `gl.timeline_position`。
 
 如需按标签查找时间轴索引，可使用：
 
@@ -294,9 +247,10 @@ model.TimelineIndex("sample_00")
 
 宿主应用程序只需转发相应的 OpenGL 生命周期回调即可。
 
-以下示例演示了一个不含鼠标交互与错误处理的基础集成：
+定时器只请求重绘，动画推进由 `Render()` 处理：
 
 ```python
+from PyQt5.QtCore import QTimer
 from PyQt5.QtWidgets import QOpenGLWidget
 from emote import EmoteGL
 
@@ -305,27 +259,31 @@ class EmoteView(QOpenGLWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.gl = EmoteGL()
+        self.setMouseTracking(True)
+        self.gl = EmoteGL("examples/chara.psb", timeline="sample_00", mouse_follow=True)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self.update)
+        self._timer.start(16)
 
-    def initializeGL(self):
-        self.gl.Initialize()
-        self.gl.LoadModel(r"/path/to/home")
-        self.gl.PlayTimeline("待機ループ00")
+    def mouseMoveEvent(self, event):
+        pos = event.localPos()
+        self.gl.SetMousePosition(pos.x(), pos.y())
+        super().mouseMoveEvent(event)
 
     def resizeGL(self, width, height):
         self.gl.Resize(width, height, self.devicePixelRatioF())
 
     def paintGL(self):
-        self.gl.Draw()
-
-    def advanceFrame(self, seconds):
-        if self.gl.Advance(seconds):
-            self.update()
+        self.gl.Render()
 
     def closeEvent(self, event):
-        self.makeCurrent()
-        self.gl.Release()
-        self.doneCurrent()
+        self._timer.stop()
+        if self.isValid():
+            self.makeCurrent()
+            try:
+                self.gl.Release()
+            finally:
+                self.doneCurrent()
         super().closeEvent(event)
 ```
 
@@ -338,27 +296,13 @@ class EmoteView(QOpenGLWidget):
 
 ### 透明窗口与桌宠
 
-库本身不依赖任何 UI 框架，因此只负责 OpenGL 这一侧的透明：调用 `SetBackground((0, 0, 0, 0))` 把清屏 alpha 设为 0。宿主窗口还需要自行申请 alpha surface，并设置透明、无边框属性。
+用 `EmoteGL(..., background=None)` 或 `SetBackground()` 请求透明清屏。Qt 宿主还须在首次显示窗口前设置 8 位 alpha、窗口透明及无边框。要覆盖整个屏幕并保留透明合成，应使用贴合屏幕的无边框窗口，而不是切换原生 `showFullScreen()`。
 
-```python
-from PyQt5.Qt import Qt
-from PyQt5.QtGui import QSurfaceFormat
-
-fmt = QSurfaceFormat()
-fmt.setVersion(3, 3)
-fmt.setProfile(QSurfaceFormat.CoreProfile)
-fmt.setAlphaBufferSize(8)
-fmt.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
-
-self.setFormat(fmt)                              # 8 位 alpha 的表面格式
-self.setWindowFlags(Qt.FramelessWindowHint)
-self.setAttribute(Qt.WA_TranslucentBackground, True)
-self.setAttribute(Qt.WA_NoSystemBackground, True)
-self.setAutoFillBackground(False)
-self.gl.SetBackground((0, 0, 0, 0))              # EmoteGL 负责清屏 alpha
+```powershell
+python -m examples.pyqt5_desktop_pet --fullscreen
 ```
 
-这些调用需要在窗口第一次显示前完成。包含定时器、鼠标拖动和动画的完整 PyQt5 示例见 [examples/pyqt5_translucent_background.py](examples/pyqt5_translucent_background.py)。
+在 [透明窗口示例](examples/pyqt5_translucent_background.py) 和 [桌宠示例](examples/pyqt5_desktop_pet.py) 中按 `F11` 可切换并恢复原窗口大小和位置。
 
 ## Tkinter 集成
 
@@ -433,7 +377,7 @@ model = EmoteModel("chocola-lolita.pure.psb", max_depth=512)
 gl = EmoteGL(max_depth=512)
 ```
 
-`max_depth` 必须不小于 1。超过上限时，`EmoteModelError` 会同时给出当前深度和配置的上限。`gl.MaxDepth` 返回传给 `EmoteGL` 的上限。
+`max_depth` 必须不小于 1。超过上限时，`EmoteModelError` 会同时给出当前深度和配置的上限。`gl.max_depth` 返回传给 `EmoteGL` 的上限。
 
 ### DrawItem 数据
 

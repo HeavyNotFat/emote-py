@@ -149,9 +149,7 @@ class _PendControl:
 class PhysicsSystem:
     """E-mote 的胸部、头发和配件摆动模拟。
 
-    物理系统只读写参数，不依赖 OpenGL 或 UI 框架。调用方先执行一次不含物理
-    输出的姿态求值来取得锚点，再调用 :meth:`Update`，最后把 :attr:`Outputs`
-    叠回参数字典并重新求值。
+    调用方用当前姿态获取锚点，再通过 :meth:`Update` 更新 :attr:`outputs`。
     """
 
     def __init__(self) -> None:
@@ -164,23 +162,23 @@ class PhysicsSystem:
         self._primed = False
 
     @property
-    def Enabled(self) -> bool:
+    def enabled(self) -> bool:
         """返回物理系统是否启用。"""
         return self._enabled
 
     @property
-    def Outputs(self) -> dict[str, float]:
+    def outputs(self) -> dict[str, float]:
         """返回最近一次物理步进写出的参数字典。"""
         return self._outputs
 
     @property
-    def AnchorLabels(self) -> set[str]:
+    def anchor_labels(self) -> set[str]:
         """返回需要从图层求值中采集位置的 baseLayer 名称。"""
         labels = {control.base_layer for control in self._bust if control.base_layer}
         labels.update(control.base_layer for control in self._pend if control.base_layer)
         return labels
 
-    def Reset(self, metadata: dict[str, Any] | None = None) -> None:
+    def _reset(self, metadata: dict[str, Any] | None = None) -> None:
         """重新读取模型物理配置并重置所有弹簧状态。
 
         :param metadata: PSB 的 metadata 字典；None 表示清空规则
@@ -188,7 +186,7 @@ class PhysicsSystem:
         self._metadata = metadata if isinstance(metadata, dict) else {}
         self._reload()
 
-    def SetEnable(self, enabled: bool) -> bool:
+    def _set_enabled(self, enabled: bool) -> bool:
         """设置物理系统开关；重新启用时会从模型的初始状态开始模拟。
 
         :param enabled: 是否启用物理系统
@@ -201,7 +199,7 @@ class PhysicsSystem:
         self._reload()
         return True
 
-    def Update(self, seconds: float, anchors: Mapping[str, tuple[float, float, float]]) -> None:
+    def _update(self, seconds: float, anchors: Mapping[str, _Vec3]) -> None:
         """按经过时间推进物理模拟并更新输出参数。
 
         :param seconds: 经过的秒数，内部按 60 Hz 的 tick 进行固定子步进
@@ -216,6 +214,10 @@ class PhysicsSystem:
             self._primed = True
         if ticks > _EPSILON_TICKS:
             self._step_all(ticks, anchors)
+
+    Reset = _reset
+    SetEnable = _set_enabled
+    Update = _update
 
     def _reload(self) -> None:
         """从 metadata 重新建立所有控制规则和初始状态。"""

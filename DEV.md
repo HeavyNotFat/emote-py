@@ -27,12 +27,16 @@ emote-py/
 │  │  └─ automation.py     自动控制：自动眨眼状态机
 ├─ examples/
 │  ├─ pyqt5_operation.py               操作示例：物理、指针跟随、自动眨眼
-│  └─ pyqt5_translucent_background.py  透明无边框窗口示例，不启用 operation
+│  ├─ pyqt5_translucent_background.py  透明无边框窗口示例，不启用效果
+│  ├─ pyqt5_desktop_pet.py              透明桌宠，启用三个效果
+│  └─ _qt_transparent_window.py         Qt 透明画布、全屏覆盖和拖动
 ├─ tests/
 │  ├─ pyqt5_test.py        PyQt5 适配、演示窗口、13 项测试
 │  ├─ tkinter_test.py      Tkinter OpenGL 适配与 smoke 测试
 │  ├─ asset_test.py        使用合成数据测试图集和图层求值
-│  └─ effects_test.py      操作层的逻辑与模型集成测试
+│  ├─ effects_test.py      操作层的逻辑与模型集成测试
+│  ├─ view_test.py         视图变换、渲染计时和指针输入
+│  └─ transparent_test.py  离屏检查全屏覆盖与透明设置
 ├─ setup.py                发行包 emote-py，只打包 emote 包
 ├─ requirements.txt
 ├─ README.zh-CN.md
@@ -58,8 +62,8 @@ emote-py/
 - `emote/shader/gl_api.py` 不依赖任何 UI 框架，也不依赖 `EmoteGL`。
 - `emote/operation/` 是独立的操作层，不依赖 OpenGL、Qt 或 Tk：`physics.py` 做物理积分，`sensor.py` 把指针输入映射成参数，`automation.py` 产生自动眨眼覆盖值。
 - `emote/shader/emote_gl.py` 是组合层：保存模型、时间轴、参数和视图状态，并调用 operation 层；OpenGL 生命周期、纹理上传、VBO 更新和批次绘制全部来自 `GLBase`。
-- `tests/` 是 UI 适配层，只负责事件循环、键盘鼠标和把帧间隔传给 `Advance()`。
-- `examples/` 是宿主示例：透明窗口和 operation 示例是两个独立文件，不要把 operation 开关写回透明背景示例。
+- `tests/` 包含核心回归和 Qt/Tk 宿主适配；宿主负责上下文、窗口和重绘调度。
+- `examples/` 中透明背景示例只演示窗口，桌宠同时演示自动效果。
 - 核心模块（`emote/__init__.py`、`emote/asset/`、`emote/shader/`、`emote/operation/`、`main.py`）不得导入 PyQt/PySide，也不得出现 `QWidget`、`QApplication`、`QOpenGLWidget` 等 UI 符号。`ArchitectureTests` 会检查这一点。
 - `emote` 包内不允许出现 PyQt5/PySide 或其他 UI 框架；窗口透明、surface 格式、事件循环都属于宿主应用或 `examples/`，不能反向依赖进库。
 
@@ -96,7 +100,8 @@ $env:EMOTE_TEST_MODEL = "D:\models\chara.psb"    # 单个模型测试覆盖
 
 ```powershell
 python -m unittest tests.pyqt5_test -v
-python -m unittest tests.asset_test tests.effects_test -v
+python -m unittest tests.asset_test tests.effects_test tests.view_test -v
+python -m unittest tests.transparent_test -v
 python tests\pyqt5_test.py --test
 python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 ```
@@ -104,6 +109,8 @@ python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 - `tests.pyqt5_test` 是主要回归套件，共 13 项，包含资产、几何、Qt 适配、离屏无控件渲染、架构检查和继承关系检查。
 - `tests.asset_test` 使用内存数据检查图集像素、子运动优先级及递归深度，不需要外部模型或 OpenGL 上下文。
 - `tests.effects_test` 覆盖物理、指针跟随、自动眨眼和开关状态，不需要 OpenGL 上下文。其中部分集成用例需要示例模型，两个物理积分单测可独立运行。
+- `tests.view_test` 用内存模型检查指针输入、变换、计时及背景 alpha。
+- `tests.transparent_test` 离屏检查无边框覆盖、窗口恢复和 alpha 配置。Windows 桌面合成需在真实桌面运行 `python -m examples.pyqt5_desktop_pet --fullscreen` 检查。
 - `tests\pyqt5_test.py --test` 是同一套测试的脚本入口，成功退出码为 0；不带 `--test` 时启动 PyQt5 演示窗口。
 - Tkinter smoke 测试需要真实创建 Tk 窗口与 WGL 上下文，渲染约 1.5 秒后打印 `tkinter smoke OK ...` 并退出。它依赖桌面会话，不适合无显示器的纯 headless CI。
 - 测试与示例默认使用 `examples/chara.psb`；CI 上需要准备模型，并通过 `EMOTE_MODELS_DIR` 或 `EMOTE_TEST_MODEL` 指定位置。
@@ -120,15 +127,13 @@ python -m mypy --ignore-missing-imports emote
 
 ### 命名
 
-- 对外调用的方法和函数使用大驼峰：`LoadModel`、`SetTimeline`、`Advance`、`ComputeParameters`。
-- 属性：单个单词保持小写（`model`、`speed`、`duration`、`loops`）；多个单词使用大驼峰（`TimelineIndex`、`TimelinePosition`、`IsPlaying`、`LastEvaluationMS`、`VertexCount`）。
-- 私有方法和内部状态使用 `_snake_case`：`_rebuild_geometry`、`_resolve_timeline`、`_texture_token`。
-- 模块名、函数参数名和局部变量使用 `snake_case`；常量使用 `UPPER_SNAKE_CASE`。
-- 不要混用旧的下划线公开 API（例如 `load_model`、`timeline_pos`）；测试和 README 都应调用新名称。
+- 只有公开调用入口使用大驼峰：`LoadModel()`、`Render()`、`SetScale()`。
+- 属性、模块、参数和变量用 `snake_case`，如 `is_playing`、`vertex_count`。内部直接调用带前导下划线的实现，例如 `Render()` 调用 `_advance()` 和 `_draw()`。
+- 类型名、常量及 Qt/OpenGL 约定的回调名保留各自惯例。
 
 ## EmoteGL 与 GLBase 的继承边界
 
-`EmoteGL` 继承 `GLBase`，自己不实现 `Initialize`、`Release`、`Resize`、`SetBackground`、`Draw`。这些方法及其属性由 `GLBase` 统一处理。
+`EmoteGL` 继承 `GLBase` 的 `Initialize()`、`Release()`、`Resize()`、`SetBackground()`、`Draw()`。`Render()` 先推进模型，再调用 `_draw()`；`_release()` 重置帧计时。
 
 `EmoteGL` 需要提供的三个钩子：
 
@@ -138,7 +143,7 @@ python -m mypy --ignore-missing-imports emote
 
 `GLBase` 的绘制流程：
 
-1. 如果尚未初始化则调用 `Initialize()`。
+1. 如果尚未初始化则调用 `_initialize()`。
 2. 如果 `_pose_dirty` 则调用 `_rebuild_geometry()`。
 3. 设置 viewport、清屏。
 4. 用 `_texture_token()` 比较纹理缓存；令牌不同则重新创建全部纹理。
@@ -174,7 +179,7 @@ python -m mypy --ignore-missing-imports emote
 
 - `_visit_motion` / `_visit_layer` 递归遍历图层树；每个运动先计算 `parameterize` 局部帧，然后再选关键帧。
 - 同一次求值共享参数、绘制项和锚点输出；各运动独立记录用于重排的图层范围。没有绘制项的图层也保留其优先级位置。
-- 这两个递归函数都有安全深度上限：`EmoteModel` / `EmoteGL` 构造参数 `max_depth` 默认 `256`，`EmoteGL.MaxDepth` 可读。`chocola-lolita.pure.psb` 的合法图层链超过旧上限 48，所以不要恢复旧阈值；超限错误会同时打印当前深度与配置上限。更深模型可传 `max_depth=512` 等；新增深度回归用例在 `tests/pyqt5_test.py`。
+- `EmoteModel` 和 `EmoteGL` 的 `max_depth` 默认 `256`，同名实例属性可读。`chocola-lolita.pure.psb` 的合法图层链超过旧上限 48；超限错误会打印当前深度与配置上限。
 - type 3 图层关键帧会把所有通道向下一关键帧插值；其他类型保持当前值。
 - 精灵图层的网格变形只有在 `meshTransform == 1`、`meshSyncChildMask` 含位 3 位且透明度 > 0 时才启用。
 - `meshCombine` 会把活跃父级曲面片合并进当前曲面片，并把父级从顶点变形链中移除；否则父级形变会叠加两次。
@@ -198,14 +203,15 @@ python -m mypy --ignore-missing-imports emote
 - 读取 `metadata.bustControl`、`hairControl`、`partsControl` 中 `enabled` 的规则；`bustControl` 是弹簧，另外两类是两段摆锤。
 - 初始状态来自每条规则的 `param`（`op`、`p`、`pv`、`ofs`、`bendR`、`bendS`）；`PhysicsSystem.Reset(metadata)` 会重建状态并清空输出，但保留开关。
 - 积分模仿 E-mote 的 60 Hz tick：`Update(seconds, anchors)` 将秒换算为 tick，按最多 `1.1` tick 的子步进逐步插值锚点；输出通过 `atan` 响应与静默门限写出 `var_lr`、`var_lrm`、`var_ud`。
-- 锚点是 `baseLayer` 图层当前累积的 `(x, y, z)`。`EmoteModel.Evaluate(..., anchors=out_dict)` 会在遍历时填充匹配的 `label`；找不到对应图层时物理系统使用原点。`AnchorLabels` 列出所有需要的名字。
-- 启用物理后，每次重建先用上一轮物理输出和当前手工覆盖求值锚点，再调用 `PhysicsSystem.Update()`；用新的输出重新求值图层。两次求值复用同一份时间轴和自动效果的采样结果，耗时都计入 `LastEvaluationMS`。
+- 锚点是 `baseLayer` 图层当前累积的 `(x, y, z)`，`anchor_labels` 列出需要的名字。找不到对应图层时物理系统使用原点。
+- 启用物理后，先用上一轮输出和当前手工覆盖求值锚点，再调用 `_update()`，用新输出重新求值图层。两次求值复用同一份时间轴和自动效果采样结果，耗时都计入 `last_evaluation_ms`。
 - 物理时间由 `Advance()` 累加；即使时间轴暂停也会继续步进。首次启用或加载模型后，第一次 `Update()` 用 dt=0 完成初始状态，再消耗累计时间。
 - 当前没有外力、风场、缩放倍率和坐标系变换重映射；与模型参考对不同时先检查这些边界，不要随意改默认的 tick 单位。
 
 ### sensor.py
 
 - `MouseFollowSystem` 从 `variableList` 收集 `face_eye_LR/UD`、`head_LR/UD/slant`、`body_LR/UD/slant` 的 frame 范围；缺失的参数会被跳过。
+- 指针坐标由宿主通过 `SetMousePosition(x, y)` 提供；没有坐标时，跟随系统不覆写模型动画。
 - `EmoteGL.SetMousePosition(x, y)` 输入视口逻辑像素坐标；`_sync_mouse_viewport()` 统一以视口中心加平移量为原点。相对原点的偏移除以视口半宽/半高得到 `nx, ny`，再按幅度上限映射：眼睛 `12`，头部 `16`，头部斜切 `5`，身体 `6`，身体斜切 `2.5`；头部在归一化半径 `0.12..0.45`、身体在 `0.38..0.85` 之间用 smoothstep 渐进启用，最后按参数范围裁剪。不要直接使用旧的 `/3` 大振幅映射。
 - `SetPointer()` / `SetViewport()` 只更新目标；`Update(seconds)` 用指数平滑把当前值推向目标，眼睛、头部、身体的时间常数分别为 `0.09`、`0.18`、`0.32` 秒，参数稳定后自动吸附到目标；`Apply()` 写入的是平滑后的当前值。`Reset(metadata)` 清空指针和当前值，`SetEnable(True)` 会快照当前目标。不要把平滑后的值再写入 `_parameters`，否则会破坏平滑状态。
 - `SetParameter()` 的手工覆盖在自动系统之后应用，因此可以压住指针跟随、自动眨眼和物理输出。
@@ -223,15 +229,15 @@ python -m mypy --ignore-missing-imports emote
 `EmoteGL._build_pose_parameters()` 每次重建时按以下顺序生成最终参数：
 
 ```text
-ComputeParameters(时间轴 + 当前手工值)
-  -> sensor.Apply()
-  -> automation.Apply()
-   -> 物理步进后的 Outputs
+_compute_parameters(时间轴 + 当前手工值)
+  -> 指针跟随 _apply()
+  -> 自动眨眼 _apply()
+  -> 物理步进后的 outputs
   -> 重新覆盖 _parameters 中的手工值
-  -> EmoteModel.Evaluate(parameters=最终参数)
+  -> EmoteModel._evaluate(parameters=最终参数)
 ```
 
-打开新开关时应把 `_pose_dirty` 设为 `True`；`LoadModel()` 会给三个系统重新读取 metadata 并清空运行状态，但保留三个 `Enabled` 值；`ClearModel()` 只清空 metadata 和输出。新功能若也产生参数覆盖，接入这一顺序时必须说明优先级，并补充 `tests/effects_test.py`。
+开关变化时标记 `_pose_dirty`。`LoadModel()` 重新读取 metadata 并清空运行状态，但保留各效果的 `enabled`；接入新的参数覆盖时需补充优先级测试。
 
 ## 图像与渲染约定
 
@@ -239,18 +245,17 @@ ComputeParameters(时间轴 + 当前手工值)
 - uniform 名称固定：`u_size`（逻辑视口尺寸）、`u_texture`、`u_opacity`。
 - 顶点坐标单位是逻辑像素；`Resize(w, h, dpr)` 只影响实际 viewport 像素尺寸和 DPR 记录，几何投影仍按逻辑尺寸计算。
 - 图集使用直通 alpha（straight alpha），片元着色器丢弃 alpha <= 0.001 的纹素；混合为 `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`，alpha 通道为 `ONE, ONE_MINUS_SRC_ALPHA`。
-- 视图适配在 `_view_parameters()` 中完成：按适配边界缩放并保留 6% 边距，然后叠加 `zoom` 和 `pan`。`FitView()` 会清除缩放与平移。
-- 透明窗口分两层：库只提供 OpenGL 侧的 `SetBackground((0, 0, 0, 0))`，它把清屏 alpha 设为 0；8 位 alpha 的 surface format、无边框和半透明窗口属性必须由宿主配置。PyQt5 的完整配置代码在 `examples/pyqt5_translucent_background.py`，不属于 `emote` 包。
+- `_view_transform()` 围绕模型中心旋转、缩放，再按视口像素平移。旋转不会改变自动适配倍率；`FitView()` 重置手工视图变换。
+- `background=None` 请求透明清屏，帧缓冲采用预乘 alpha。Qt 宿主在显示前准备 RGBA 帧缓冲、无边框和透明背景；全屏只改窗口几何。共用配置在 `examples/_qt_transparent_window.py`。
 
 ## 新增功能时的落点
 
 ### 新的 UI 适配层
 
-1. 创建宿主的 OpenGL 上下文，在上下文 current 时调用 `EmoteGL.Initialize()`。
+1. 创建宿主的 OpenGL 上下文；可以提前用 `EmoteGL(path, timeline=...)` 读取模型。
 2. 在 resize 回调中调用 `Resize(width, height, dpr)`。
-3. 在 `LoadModel()` 之后通过 `PlayTimeline()` / `SetTimeline()` 启动时间轴。
-4. 每帧根据真实经过时间调用 `Advance(dt)`，有变化时重绘；重绘中调用 `Draw()`。
-5. 关闭前在 current 上下文中调用 `Release()`，并停止自己的定时器。
+3. 在绘制回调调用 `Render()`；需要分离更新和渲染时用 `Advance()` 与 `Draw()`。
+4. 关闭前在 current 上下文中调用 `Release()`，并停止定时器。
 
 不要在 UI 适配层里直接调用 `glBegin`、着色器或派生网格缓存；如发现需求缺失，先扩展 `EmoteGL`/`GLBase` 的公开接口。
 
@@ -270,8 +275,8 @@ ComputeParameters(时间轴 + 当前手工值)
 已经做过的优化包括：恒等网格跳过变形链、自适应细分数、网格拓扑与纹理坐标缓存、父网格合并后的父级移除、矩阵/标量快速路径和变形器逆矩阵预计算。修改这些路径时注意：
 
 - `_collect_sprite`、`_visit_layer`、`_deform_points` 是每帧热点；新增 Python 循环或数组分配前先评测。
-- `Stats()` 的第四项与 `LastEvaluationMS` 可用来观察单帧 CPU 求值成本；`LastEvaluationMS` 不含 GPU 绘制时间。
-- `Advance()` 在时间轴推进、眨眼进入下一阶段或物理有累计时间时会标记几何重建；启用物理时会在重建中额外做一次锚点求值。非循环时间轴结束后 `IsPlaying` 会变成 `False`，但自动眨眼和物理仍可在暂停状态继续步进。
+- `Stats()` 的第四项与 `last_evaluation_ms` 可用来观察单帧 CPU 求值成本，不含 GPU 绘制时间。
+- 时间轴推进、自动效果变化或物理时间累积会标记几何重建。非循环时间轴结束后 `is_playing` 变为 `False`，自动效果仍继续更新。
 - 不要回退到“所有层固定大网格”或“每层单独上传 VBO”的实现。
 
 ## 发布与检查清单
@@ -298,5 +303,5 @@ python -m pip wheel . --no-deps --no-build-isolation -w dist
 - `AttributeError: ... has no attribute 'load_model'`：代码仍用旧的下划线 API；当前公开名称是 `LoadModel`、`SetTimeline` 等大驼峰方法。
 - 时间轴没有动画、参数全为 0：检查 PSB 元数据的 `variableList` / `parameterList` 兼容分支是否被破坏，以及模型是否正确加载。
 - 测试找不到模型：设置 `EMOTE_TEST_MODEL`（单个文件）或 `EMOTE_MODELS_DIR`（目录）。
-- 透明窗口区域变黑：宿主需在窗口第一次显示前设置带 alpha 的 surface format 和透明窗口属性，并调用 `SetBackground((0, 0, 0, 0))`；PyQt5 的完整写法参见 `examples/pyqt5_translucent_background.py`，库本身不包含 UI 配置。
+- 透明窗口区域变黑：检查首次显示前是否申请 alpha surface 和透明属性、是否设置 `background=None`、是否误进入原生全屏。Qt 示例的全屏覆盖保留普通窗口合成。
 - 画面与 WebEngine 有细微差异：当前实现不含外力、风场、自动口型同步、自动表情图和 `transitionControl` 等高级特性；物理、指针跟随和自动眨眼默认关闭，需要在加载模型后显式打开，默认姿态与时间轴数值可对齐的部分以测试对拍为准。

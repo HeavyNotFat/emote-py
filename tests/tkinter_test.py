@@ -52,7 +52,7 @@ class TkEmoteView(OpenGLFrame):
             self.load_model(model_path)
 
     def initgl(self) -> None:
-        if not self.gl.IsInitialized:
+        if not self.gl.is_initialized:
             self.gl.Initialize()
         self.gl.Resize(max(1, self.winfo_width()), max(1, self.winfo_height()), 1.0)
 
@@ -61,8 +61,7 @@ class TkEmoteView(OpenGLFrame):
         dt = min(max(now - self._last_time, 0.0), 0.1)
         self._last_time = now
         self.gl.Resize(max(1, self.winfo_width()), max(1, self.winfo_height()), 1.0)
-        self.gl.Advance(dt)
-        self.gl.Draw()
+        self.gl.Render(dt)
 
     def load_model(self, path: str | Path):
         model = self.gl.LoadModel(path)
@@ -178,7 +177,7 @@ class TkEmoteApp:
 
     def _poll(self) -> None:
         self.stats_var.set(_format_stats(self.view.gl.Stats()))
-        if not self.view.gl.IsPlaying and self.play_var.get():
+        if not self.view.gl.is_playing and self.play_var.get():
             self.play_var.set(False)
         self.root.after(200, self._poll)
 
@@ -198,16 +197,16 @@ def tkinter_main(argv: list[str] | None = None) -> int:
 
     def finish_smoke() -> None:
         gl = app.view.gl
-        ok = gl.IsInitialized and gl.model is not None and gl.DrawCalls > 0 and gl.VertexCount > 0
+        ok = gl.is_initialized and gl.model is not None and gl.draw_calls > 0 and gl.vertex_count > 0
         if args.timeline and gl.timeline is not None:
-            ok = ok and gl.TimelinePosition > 0.0
+            ok = ok and gl.timeline_position > 0.0
         smoke["code"] = 0 if ok else 1
         print(
             "tkinter smoke",
             "OK" if ok else "FAILED",
-            f"initialized={gl.IsInitialized} draws={gl.DrawCalls} vertices={gl.VertexCount}",
+            f"initialized={gl.is_initialized} draws={gl.draw_calls} vertices={gl.vertex_count}",
             f"timeline={'none' if gl.timeline is None else gl.timeline.label}",
-            f"pos={gl.TimelinePosition:.1f}",
+            f"pos={gl.timeline_position:.1f}",
         )
         root.destroy()
 

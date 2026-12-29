@@ -52,11 +52,15 @@ python -m pip install -e ".[test]"
 ## Quick Start
 
 ```python
-import emote
+from emote import EmoteGL
 
-gl = emote.EmoteGL()
-model = emote.EmoteModel(r"path/to/home")
+gl = EmoteGL("examples/chara.psb", timeline="sample_00")
+gl.Resize(640, 720)
+gl.SetRotation(15)
+gl.SetScale(1.2)
 ```
+
+Call `gl.Render()` in the host's OpenGL paint callback. It tracks elapsed time and initializes OpenGL resources on the first frame.
 
 The `emote` package exports the following public APIs:
 
@@ -79,63 +83,9 @@ The `emote` package exports the following public APIs:
 It assumes that the calling thread already has a current OpenGL 3.3 Core context (or a compatible context supporting
 GLSL 3.3 Core).
 
-All OpenGL operations, including `Initialize()`, `Draw()`, and `Release()`, must be executed within the lifetime of the
-associated OpenGL context.
-
-### Recommended Execution Order
-
-```text
-Initialize
-    ↓
-Resize
-    ↓
-LoadModel
-    ↓
-SetTimeline / PlayTimeline
-    ↓
-Advance
-    ↓
-Draw
-    ↓
-Release
-```
-
-### Minimal Rendering Example
-
-```python
-import time
-from emote import EmoteGL
-
-gl = EmoteGL()
-
-gl.Initialize()
-gl.Resize(width, height, dpr)
-gl.SetBackground((24, 28, 38, 255))
-
-gl.LoadModel(r"examples\chara.psb")
-gl.SetTimeline("sample_00")
-gl.SeekTimeline(24.0)
-gl.SetParameter("head_UD", 30.0)
-
-last = time.perf_counter()
-
-
-def on_frame():
-    global last
-
-    now = time.perf_counter()
-    gl.Advance(now - last)
-    gl.Draw()
-    last = now
-
-
-gl.Release()
-```
-
-`Draw()` automatically initializes OpenGL resources if they have not already been initialized.
-
-Geometry is rebuilt on demand using dirty flags and version tracking. Calling `Advance()` without a pose change and
-without enabled automatic effects does not trigger unnecessary geometry reconstruction.
+`Render()`, `Draw()`, `Initialize()`, and `Release()` require the associated OpenGL context to be current.
+Create `EmoteGL(path, timeline=...)`, call `Resize()` from the resize callback, call `Render()` each frame, and call `Release()` before closing the context.
+Pass `Render(seconds)` for a fixed timestep. To separate simulation and rendering, use `Advance(seconds)` followed by `Draw()` instead of calling `Render()` for that frame.
 
 ## Lifecycle and Basic Rendering
 
@@ -145,15 +95,17 @@ without enabled automatic effects does not trigger unnecessary geometry reconstr
 |-------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------|
 | `Initialize()`                                  | Creates shader programs, VAOs, VBOs, and texture resources. Requires a current OpenGL context.                              |
 | `Resize(width, height, device_pixel_ratio=1.0)` | Updates the logical viewport size and device pixel ratio. The viewport and projection are updated during the next `Draw()`. |
-| `SetBackground(color)`                          | Sets the background color. Accepts RGB or RGBA tuples with component values in the `0..255` range.                          |
-| `Draw()`                                        | Renders one frame to the currently bound framebuffer.                                                                       |
+| `SetBackground(color=None)`                     | Accepts RGB or RGBA tuples with components in `0..255`. `None` clears to transparent. |
+| `Draw()`                                        | Draws the current pose without advancing the animation. |
 | `Release()`                                     | Releases textures, buffers, VAOs, and shader programs.                                                                      |
+
+`EmoteGL.Render(seconds=None)` advances animation and draws in one call. Automatic timing starts at zero on the first frame and caps later steps at 0.1 seconds.
 
 ## Model Management
 
 | Method            | Description                                                                                                                                       |
 |-------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
-| `LoadModel(path)` | Loads a `.psb` model, switches to its default pose, and resets the timeline, parameters, zoom, and translation. Returns an `EmoteModel` instance. |
+| `LoadModel(path, *, timeline=None)` | Loads a `.psb` model and resets its pose and view. Pass a timeline index or label to play it immediately. Returns an `EmoteModel`. |
 | `ClearModel()`    | Unloads the current model while preserving OpenGL resources. Subsequent draw calls only clear the framebuffer.                                    |
 | `Stats()`         | Returns `(atlas_count, layer_count, vertex_count, last_evaluation_ms)`, or `None` if no model is loaded.                                          |
 
@@ -174,7 +126,7 @@ Consequently, models can be loaded either before or after `Initialize()`, and ca
 | `PlayTimeline(index_or_label=None, restart=True)` | Selects and starts playing a timeline. If `None` is provided, the currently selected timeline is used.                                               |
 | `SetPlaying(playing)`                             | Pauses or resumes playback. Resuming a non-looping timeline at its end restarts it from the beginning.                                               |
 | `SetSpeed(speed)`                                 | Sets the playback speed multiplier. Negative values are clamped to 0.                                                                                |
-| `Advance(seconds)`                                | Advances the timeline and enabled automatic effects using elapsed real time (60 FPS internally). Returns whether anything needs redrawing.           |
+| `Advance(seconds=None)`                           | Advances the timeline and effects without drawing. Returns whether anything needs redrawing; omit seconds for automatic timing. |
 
 ### Timeline Evaluation
 
@@ -184,8 +136,7 @@ A transition continues until the frame immediately preceding the next keyframe.
 
 The interpolation system also supports easing through an `easing` exponent.
 
-`Advance()` does not wait for a real-time 60 FPS timer. Instead, the application supplies the actual elapsed time
-between frames.
+The timeline uses 60 frames per second as a unit of time. The host still schedules repaints.
 
 Example:
 
@@ -226,34 +177,33 @@ gl.ClearParameter()
 
 | Method           | Description                                                                                                            |
 |------------------|------------------------------------------------------------------------------------------------------------------------|
-| `FitView()`      | Fits the model to the viewport using its character bounds and resets zoom and translation.                             |
+| `FitView()`      | Fits the model to the viewport and resets rotation, scale, and translation. |
+| `SetRotation(degrees)` | Sets an absolute angle around the model center. Positive angles rotate clockwise. |
+| `SetScale(scale)` | Sets an absolute multiplier relative to the fitted model size. `1` is the fitted size, `0.5` is half; must be finite and positive. |
 | `PanBy(dx, dy)`  | Translates the view by the specified viewport pixel offsets.                                                           |
-| `ZoomBy(factor)` | Scales the view around the viewport center. The factor must be greater than 0. The supported zoom range is `0.1..8.0`. |
+| `ZoomBy(factor)` | Multiplies the current scale and clamps the result to `0.1..8.0`. |
 
 ## Physics, Pointer Follow and Automatic Blink
 
-The three operation systems live in `emote.operation` and are disabled by default. Each can be switched independently: `emote.operation.physics` (`PhysicsSystem`), `emote.operation.sensor` (`MouseFollowSystem`) and `emote.operation.automation` (`BlinkSystem`).
+Effects are disabled by default. Pass `mouse_follow=True`, `blink=True`, or `physics=True` when constructing `EmoteGL`, or toggle them at runtime:
 
 | Method | Description |
 | --- | --- |
-| `SetPhysicsSystemEnable(enabled)` | Enables spring and two-segment pendulum simulation for bust, hair and accessory bones. |
-| `SetMouseFollowEnable(enabled)` | Enables pointer-follow mapping. |
-| `SetMousePosition(x, y)` | Sets the pointer position in logical viewport pixels (the same coordinates as mouse events). |
-| `SetBlinkEyeEnable(enabled)` | Enables automatic blinking from the model's `eyeControl` metadata. |
+| `SetPhysics(enabled=True)` | Toggles simulation for bust, hair, and accessories. |
+| `SetMouseFollow(enabled=True)` | Toggles pointer follow using coordinates supplied by the host. |
+| `SetMousePosition(x, y)` | Sets the pointer target in logical pixels relative to the top-left of the viewport. |
+| `SetBlink(enabled=True)` | Toggles automatic blinking. |
 
-Read-only state: `PhysicsSystemEnabled`, `MouseFollowEnabled`, `BlinkEyeEnabled`.
+Read-only state: `physics_enabled`, `mouse_follow_enabled`, `blink_enabled`. The older long-form toggle methods remain available.
 
 ```python
-gl.SetMousePosition(event.x(), event.y())
-gl.SetMouseFollowEnable(True)
-gl.SetBlinkEyeEnable(True)
-gl.SetPhysicsSystemEnable(True)
-
-gl.Advance(seconds)
-gl.Draw()
+gl.SetMouseFollow()
+gl.SetBlink()
+gl.SetPhysics()
 ```
 
-Pointer follow maps the pointer relative to the view center (plus pan) onto the model's `face_eye_*`, `head_*` and `body_*` parameters. The offset is normalized by the viewport half-size, uses reduced amplitudes, and eases toward its target with exponential smoothing driven by `Advance()`. Automatic blink blends `face_eye_open` according to `eyeControl` (`blinkIntervalMin/Max`, `blinkFrameCount`, `beginFrame`, `endFrame`). Physics uses `bustControl`, `hairControl` and `partsControl` and samples `baseLayer` anchors from the current pose. `Advance()` drives physics, pointer easing and blinking even when timeline playback is paused; they respect `SetSpeed()`. `SetParameter()` values take final precedence over automatic effects, and `LoadModel()` resets the simulation states while keeping each switch value.
+The host calls `SetMousePosition(x, y)` when the pointer moves. Convert screen coordinates to viewport coordinates first; do not multiply logical coordinates by the device pixel ratio. `Render()` or `Advance()` eases toward the latest position. The library does not read the system cursor.
+Effects continue when the timeline is paused and stop when playback speed is zero. `SetParameter()` values take precedence over effects.
 
 Run the operation demo with [examples/pyqt5_operation.py](examples/pyqt5_operation.py); press `P`, `M` and `B` to toggle physics, pointer follow and automatic blink. Window transparency is demonstrated separately in [examples/pyqt5_translucent_background.py](examples/pyqt5_translucent_background.py) and does not involve the operation systems.
 
@@ -266,25 +216,25 @@ Run the operation demo with [examples/pyqt5_operation.py](examples/pyqt5_operati
 | `model`            | `EmoteModel \| None` | Currently loaded model.                                            |
 | `timelines`        | `list[Timeline]`     | All timelines available in the current model.                      |
 | `timeline`         | `Timeline \| None`   | Currently selected timeline.                                       |
-| `TimelineIndex`    | `int \| None`        | Index of the selected timeline. `None` indicates the default pose. |
-| `TimelinePosition` | `float`              | Current timeline position in frames.                               |
-| `IsPlaying`        | `bool`               | Whether timeline playback is active.                               |
+| `timeline_index`   | `int \| None`        | Index of the selected timeline. `None` indicates the default pose. |
+| `timeline_position` | `float`             | Current timeline position in frames. |
+| `is_playing`       | `bool`               | Whether timeline playback is active. |
 | `speed`            | `float`              | Playback speed multiplier. Readable and writable.                  |
 
 ### Rendering State
 
 | Property           | Type    | Description                                                                |
 |--------------------|---------|----------------------------------------------------------------------------|
-| `LastEvaluationMS` | `float` | CPU time in milliseconds spent on the most recent geometry reconstruction. |
-| `IsInitialized`    | `bool`  | Whether OpenGL resources have been initialized.                            |
-| `VertexCount`      | `int`   | Number of currently buffered vertices.                                     |
-| `DrawCalls`        | `int`   | Number of currently buffered rendering batches.                            |
+| `last_evaluation_ms` | `float` | CPU time in milliseconds spent rebuilding the current geometry. |
+| `is_initialized`   | `bool`  | Whether OpenGL resources have been initialized. |
+| `vertex_count`     | `int`   | Number of currently buffered vertices. |
+| `draw_calls`       | `int`   | Number of currently buffered rendering batches. |
+| `max_depth`        | `int`   | Maximum recursion depth of the layer and motion tree. |
+| `scale`, `rotation` | `float` | Current zoom multiplier and rotation angle. |
 
 **Naming conventions:**
 
-Public methods and multi-word properties use PascalCase. Single-word properties remain lowercase.
-
-Note that `TimelineIndex` is a property representing the currently selected timeline index.
+Only public methods use PascalCase. Properties, parameters, and internal implementations use `snake_case`. Update old property references, for example `gl.IsPlaying` to `gl.is_playing` and `gl.TimelinePosition` to `gl.timeline_position`.
 
 To look up a timeline index by its label, use:
 
@@ -300,9 +250,10 @@ model.TimelineIndex("sample_00")
 
 The host application only needs to forward the appropriate OpenGL lifecycle callbacks.
 
-The following example demonstrates a basic integration without mouse interaction or error handling:
+The timer only requests a repaint; `Render()` handles animation timing:
 
 ```python
+from PyQt5.QtCore import QTimer
 from PyQt5.QtWidgets import QOpenGLWidget
 from emote import EmoteGL
 
@@ -311,27 +262,31 @@ class EmoteView(QOpenGLWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.gl = EmoteGL()
+        self.setMouseTracking(True)
+        self.gl = EmoteGL("examples/chara.psb", timeline="sample_00", mouse_follow=True)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self.update)
+        self._timer.start(16)
 
-    def initializeGL(self):
-        self.gl.Initialize()
-        self.gl.LoadModel(r"examples\chara.psb")
-        self.gl.PlayTimeline("待機ループ00")
+    def mouseMoveEvent(self, event):
+        pos = event.localPos()
+        self.gl.SetMousePosition(pos.x(), pos.y())
+        super().mouseMoveEvent(event)
 
     def resizeGL(self, width, height):
         self.gl.Resize(width, height, self.devicePixelRatioF())
 
     def paintGL(self):
-        self.gl.Draw()
-
-    def advanceFrame(self, seconds):
-        if self.gl.Advance(seconds):
-            self.update()
+        self.gl.Render()
 
     def closeEvent(self, event):
-        self.makeCurrent()
-        self.gl.Release()
-        self.doneCurrent()
+        self._timer.stop()
+        if self.isValid():
+            self.makeCurrent()
+            try:
+                self.gl.Release()
+            finally:
+                self.doneCurrent()
         super().closeEvent(event)
 ```
 
@@ -344,27 +299,13 @@ Both integrations exclusively use the public `EmoteGL` API. Neither directly man
 
 ### Transparent Windows and Desktop Pets
 
-The library does not depend on a UI framework, so it only controls the OpenGL side of transparency: set the clear color alpha to 0 with `SetBackground((0, 0, 0, 0))`. The host must also request an alpha surface format and make its window translucent and frameless.
+Use `EmoteGL(..., background=None)` or `SetBackground()` to clear to transparent. Before showing the window, the Qt host must also request an 8-bit alpha buffer and make its top-level window translucent and frameless. To cover the display without switching away from desktop compositing, size the window to the display instead of entering native fullscreen mode.
 
-```python
-from PyQt5.Qt import Qt
-from PyQt5.QtGui import QSurfaceFormat
-
-fmt = QSurfaceFormat()
-fmt.setVersion(3, 3)
-fmt.setProfile(QSurfaceFormat.CoreProfile)
-fmt.setAlphaBufferSize(8)
-fmt.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
-
-self.setFormat(fmt)                              # 8-bit alpha surface
-self.setWindowFlags(Qt.FramelessWindowHint)
-self.setAttribute(Qt.WA_TranslucentBackground, True)
-self.setAttribute(Qt.WA_NoSystemBackground, True)
-self.setAutoFillBackground(False)
-self.gl.SetBackground((0, 0, 0, 0))              # EmoteGL side
+```powershell
+python -m examples.pyqt5_desktop_pet --fullscreen
 ```
 
-Call these before the widget is first shown. A complete PyQt5 example with a timer, drag handling and animation is in [examples/pyqt5_translucent_background.py](examples/pyqt5_translucent_background.py).
+Press `F11` in either the [transparent window demo](examples/pyqt5_translucent_background.py) or the [desktop pet demo](examples/pyqt5_desktop_pet.py) to toggle borderless fullscreen and restore the original bounds.
 
 ## Tkinter Integration
 
@@ -439,7 +380,7 @@ model = EmoteModel("chocola-lolita.pure.psb", max_depth=512)
 gl = EmoteGL(max_depth=512)
 ```
 
-`max_depth` must be at least 1. If the limit is exceeded, `EmoteModelError` includes the current depth and the configured limit. `gl.MaxDepth` returns the value given to `EmoteGL`.
+`max_depth` must be at least 1. If the limit is exceeded, `EmoteModelError` includes the current depth and the configured limit. `gl.max_depth` returns the value given to `EmoteGL`.
 
 ### DrawItem Data
 

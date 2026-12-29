@@ -47,11 +47,11 @@ def _format_stats(stats: tuple[int, int, int, float] | None) -> str:
 class PyQt5EmoteView(QOpenGLWidget):
     """只负责 Qt 生命周期和输入事件的薄适配层，绘制全部交给 EmoteGL。"""
 
-    modelLoaded = pyqtSignal(str)
-    modelError = pyqtSignal(str)
-    statsChanged = pyqtSignal(str)
-    playbackFinished = pyqtSignal()
-    fileDropped = pyqtSignal(str)
+    model_loaded = pyqtSignal(str)
+    model_error = pyqtSignal(str)
+    stats_changed = pyqtSignal(str)
+    playback_finished = pyqtSignal()
+    file_dropped = pyqtSignal(str)
 
     def __init__(self, parent=None, *, model_path: str | Path | None = None, mesh_segments: int | None = None):
         super().__init__(parent)
@@ -83,7 +83,7 @@ class PyQt5EmoteView(QOpenGLWidget):
         self._sync_timer()
         self._emit_stats(force=True)
         self.update()
-        self.modelLoaded.emit(Path(path).name)
+        self.model_loaded.emit(Path(path).name)
         return model
 
     def clear_model(self) -> None:
@@ -141,11 +141,11 @@ class PyQt5EmoteView(QOpenGLWidget):
         text = _format_stats(self.gl.Stats())
         if text != self._last_stats:
             self._last_stats = text
-            self.statsChanged.emit(text)
+            self.stats_changed.emit(text)
 
     def _sync_timer(self) -> None:
         timeline = self.gl.timeline
-        active = self.gl.IsPlaying and timeline is not None and timeline.duration > 0
+        active = self.gl.is_playing and timeline is not None and timeline.duration > 0
         if active:
             self._clock.restart()
             if not self._timer.isActive():
@@ -159,9 +159,9 @@ class PyQt5EmoteView(QOpenGLWidget):
         changed = self.gl.Advance(min(max(elapsed, 0.0), 0.1))
         if changed:
             self.update()
-        if not self.gl.IsPlaying and self._timer.isActive():
+        if not self.gl.is_playing and self._timer.isActive():
             self._timer.stop()
-            self.playbackFinished.emit()
+            self.playback_finished.emit()
 
     def initializeGL(self) -> None:
         context = self.context()
@@ -238,8 +238,8 @@ class PyQt5EmoteView(QOpenGLWidget):
                 try:
                     self.load_model(path)
                 except (EmoteModelError, OSError, ValueError) as exc:
-                    self.modelError.emit(str(exc))
-                self.fileDropped.emit(path)
+                    self.model_error.emit(str(exc))
+                self.file_dropped.emit(path)
                 return
 
 
@@ -275,10 +275,10 @@ class DemoWindow(QMainWindow):
         self.stats_label = QLabel("未加载模型")
         self.statusBar().addPermanentWidget(self.stats_label)
         self.statusBar().showMessage("滚轮缩放 · 拖动平移 · 双击复位")
-        self.canvas.statsChanged.connect(self.stats_label.setText)
-        self.canvas.modelError.connect(self._show_error)
-        self.canvas.playbackFinished.connect(lambda: self.play_check.setChecked(False))
-        self.canvas.modelLoaded.connect(self._model_loaded)
+        self.canvas.stats_changed.connect(self.stats_label.setText)
+        self.canvas.model_error.connect(self._show_error)
+        self.canvas.playback_finished.connect(lambda: self.play_check.setChecked(False))
+        self.canvas.model_loaded.connect(self._model_loaded)
         self._default_dir = MODELS_DIR
         self._initial_timeline = timeline
         if model_path is None and (MODELS_DIR / "chara.psb").is_file():
@@ -422,9 +422,9 @@ class AssetTests(unittest.TestCase):
         self.assertTrue(EmoteModel(path, max_depth=64).Evaluate(0.0))
 
         gl = EmoteGL(max_depth=64)
-        self.assertEqual(gl.MaxDepth, 64)
+        self.assertEqual(gl.max_depth, 64)
         gl.LoadModel(path)
-        self.assertGreater(gl.DrawCalls, 0)
+        self.assertGreater(gl.draw_calls, 0)
 
 
 class ArchitectureTests(unittest.TestCase):
@@ -528,9 +528,9 @@ class PyQt5ViewTests(unittest.TestCase):
 
     def test_initialize_and_render_default_pose(self) -> None:
         image = self._grab()
-        self.assertTrue(self.view.gl.IsInitialized)
-        self.assertEqual(self.view.gl.DrawCalls, 34)
-        self.assertGreater(self.view.gl.VertexCount, 0)
+        self.assertTrue(self.view.gl.is_initialized)
+        self.assertEqual(self.view.gl.draw_calls, 34)
+        self.assertGreater(self.view.gl.vertex_count, 0)
         self.assertGreater(_content_fraction(image), 0.05)
         self.assertGreater(self.view.width(), 100)
 
@@ -539,7 +539,7 @@ class PyQt5ViewTests(unittest.TestCase):
         self.view.set_timeline("sample_00")
         self.view.seek_timeline(24.0)
         self.assertEqual(self.view.gl.timeline.label, "sample_00")
-        self.assertEqual(self.view.gl.TimelinePosition, 24.0)
+        self.assertEqual(self.view.gl.timeline_position, 24.0)
         timeline_image = self._grab()
         self.assertGreater(_changed_fraction(default_image, timeline_image), 0.01)
         self.assertGreater(_content_fraction(timeline_image), 0.05)
@@ -547,23 +547,23 @@ class PyQt5ViewTests(unittest.TestCase):
     def test_playback_advances_and_reports_finished(self) -> None:
         finished = []
         on_finished = lambda: finished.append(True)
-        self.view.playbackFinished.connect(on_finished)
+        self.view.playback_finished.connect(on_finished)
         self.view.play_timeline("sample_全自動_test2", restart=True)
-        self.assertTrue(self.view.gl.IsPlaying)
+        self.assertTrue(self.view.gl.is_playing)
         QTest.qWait(260)
-        self.assertGreater(self.view.gl.TimelinePosition, 0.0)
+        self.assertGreater(self.view.gl.timeline_position, 0.0)
         self.view.set_playing(False)
-        position = self.view.gl.TimelinePosition
+        position = self.view.gl.timeline_position
         QTest.qWait(80)
-        self.assertAlmostEqual(self.view.gl.TimelinePosition, position)
+        self.assertAlmostEqual(self.view.gl.timeline_position, position)
 
         self.view.set_timeline("sample_00")
         self.view.seek_timeline(95.5)
         self.view.set_playing(True)
         QTest.qWait(180)
-        self.assertFalse(self.view.gl.IsPlaying)
+        self.assertFalse(self.view.gl.is_playing)
         self.assertTrue(finished)
-        self.view.playbackFinished.disconnect(on_finished)
+        self.view.playback_finished.disconnect(on_finished)
 
     def test_variables_affect_rendering_and_clear(self) -> None:
         default_image = self._grab()
@@ -576,9 +576,9 @@ class PyQt5ViewTests(unittest.TestCase):
 
     def test_clear_model_restores_hint(self) -> None:
         self.view.clear_model()
-        self.assertEqual(self.view.gl.VertexCount, 0)
-        self.assertEqual(self.view.gl.DrawCalls, 0)
-        self.assertTrue(self.view.gl.IsInitialized)
+        self.assertEqual(self.view.gl.vertex_count, 0)
+        self.assertEqual(self.view.gl.draw_calls, 0)
+        self.assertTrue(self.view.gl.is_initialized)
         self.assertTrue(self.view._hint.isVisible())
         self.view.load_model(_model_path())
         self.assertFalse(self.view._hint.isVisible())
@@ -608,9 +608,9 @@ class RawOpenGLTests(unittest.TestCase):
             gl.SetPlaying(False)
             gl.Draw()
             image = framebuffer.toImage()
-            self.assertTrue(gl.IsInitialized)
-            self.assertEqual(gl.DrawCalls, 34)
-            self.assertGreater(gl.VertexCount, 0)
+            self.assertTrue(gl.is_initialized)
+            self.assertEqual(gl.draw_calls, 34)
+            self.assertGreater(gl.vertex_count, 0)
             self.assertFalse(image.isNull())
             self.assertGreater(_content_fraction(image), 0.05)
         finally:

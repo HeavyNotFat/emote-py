@@ -7,8 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from ..asset import EmoteModel, EmoteModelError, Timeline
+from ..asset.geometry import _Transform
 from ..operation import BlinkSystem, MouseFollowSystem, PhysicsSystem
-from .gl_api import GLBase
+from .gl_api import GLBase, _DEFAULT_BACKGROUND
 from .shaders import FRAGMENT_SHADER, VERTEX_SHADER
 
 
@@ -19,15 +20,30 @@ class EmoteGL(GLBase):
     FRAGMENT_SHADER = FRAGMENT_SHADER
 
     def __init__(
-        self, *, mesh_segments: int | None = None, max_depth: int = 256
+        self,
+        path: str | Path | None = None,
+        *,
+        timeline: int | str | None = None,
+        mouse_follow: bool = False,
+        physics: bool = False,
+        blink: bool = False,
+        background: tuple[int, ...] | None = _DEFAULT_BACKGROUND,
+        mesh_segments: int | None = None,
+        max_depth: int = 256,
     ) -> None:
-        """创建可选的固定细分网格的 E-mote 后端。
+        """创建 E-mote 后端；可在建立 OpenGL 上下文前加载模型。
 
+        :param path: 可选的模型路径；省略后可用 :meth:`LoadModel` 加载
+        :param timeline: 加载后立即播放的时间轴索引或标签
+        :param mouse_follow: 是否跟随宿主通过 :meth:`SetMousePosition` 传入的指针
+        :param physics: 是否启用物理演算
+        :param blink: 是否启用自动眨眼
+        :param background: 背景色；None 表示透明
         :param mesh_segments: 固定网格细分数；None 使用按尺寸自适应的网格
-        :param max_depth: 图层与运动树允许的最大递归深度；默认 256
-        :raises ValueError: max_depth 小于 1 时抛出
+        :param max_depth: 图层与运动树允许的最大递归深度
+        :raises ValueError: 深度无效，或在没有模型路径时指定时间轴
         """
-        super().__init__()
+        super().__init__(background=background)
 
         self._mesh_segments = None if mesh_segments is None else int(mesh_segments)
         self._max_depth = int(max_depth)
@@ -39,9 +55,11 @@ class EmoteGL(GLBase):
         self._timeline_time = 0.0
         self._playing = True
         self._speed = 1.0
+        self._last_frame_time: float | None = None
 
         self._parameters: dict[str, float] = {}
-        self._zoom = 1.0
+        self._scale = 1.0
+        self._rotation = 0.0
         self._pan = [0.0, 0.0]
         self._fit_bounds: tuple[float, float, float, float] | None = None
         self._last_evaluation = 0.0
@@ -51,6 +69,14 @@ class EmoteGL(GLBase):
         self._blink = BlinkSystem()
         self._mouse_follow = MouseFollowSystem()
         self._physics_seconds = 0.0
+
+        self._physics._set_enabled(physics)
+        self._blink._set_enabled(blink)
+        self._mouse_follow._set_enabled(mouse_follow)
+        if path is not None:
+            self._load_model(path, timeline=timeline)
+        elif timeline is not None:
+            raise ValueError("a model path is required to play a timeline")
 
     @property
     def model(self) -> EmoteModel | None:
@@ -63,7 +89,7 @@ class EmoteGL(GLBase):
         return self._model.timelines if self._model is not None else []
 
     @property
-    def TimelineIndex(self) -> int | None:
+    def timeline_index(self) -> int | None:
         """返回当前时间轴索引；None 表示默认姿态。"""
         return self._timeline_index
 
@@ -85,42 +111,50 @@ class EmoteGL(GLBase):
 
         :param value: 新的速度倍率
         """
-        self.SetSpeed(value)
+        self._set_speed(value)
 
     @property
-    def TimelinePosition(self) -> float:
+    def timeline_position(self) -> float:
         """返回当前时间轴帧。"""
         return self._timeline_time
 
     @property
-    def IsPlaying(self) -> bool:
+    def is_playing(self) -> bool:
         """返回时间轴是否正在自动推进。"""
         return self._playing
 
     @property
-    def LastEvaluationMS(self) -> float:
+    def last_evaluation_ms(self) -> float:
         """返回最近一次几何重建的 CPU 耗时（毫秒）。"""
         return self._last_evaluation
 
     @property
-    def MaxDepth(self) -> int:
+    def max_depth(self) -> int:
         """返回图层与运动树的递归深度上限。"""
         return self._max_depth
 
     @property
-    def PhysicsSystemEnabled(self) -> bool:
+    def physics_enabled(self) -> bool:
         """返回物理系统是否启用。"""
-        return self._physics.Enabled
+        return self._physics.enabled
 
     @property
-    def MouseFollowEnabled(self) -> bool:
+    def mouse_follow_enabled(self) -> bool:
         """返回指针跟随是否启用。"""
-        return self._mouse_follow.Enabled
+        return self._mouse_follow.enabled
 
     @property
-    def BlinkEyeEnabled(self) -> bool:
+    def blink_enabled(self) -> bool:
         """返回自动眨眼是否启用。"""
-        return self._blink.Enabled
+        return self._blink.enabled
+
+    @property
+    def scale(self) -> float:
+        return self._scale
+
+    @property
+    def rotation(self) -> float:
+        return self._rotation
 
     def Stats(self) -> tuple[int, int, int, float] | None:
         """返回图集数、图层数、顶点数和求值耗时；未加载模型时返回 None。"""
@@ -128,13 +162,14 @@ class EmoteGL(GLBase):
             return None
         return (
             len(self._model.atlases), len(self._batches),
-            self.VertexCount, self._last_evaluation
+            self.vertex_count, self._last_evaluation
         )
 
-    def LoadModel(self, path: str | Path) -> EmoteModel:
-        """加载 PSB 模型并切换到默认姿态。
+    def _load_model(self, path: str | Path, *, timeline: int | str | None = None) -> EmoteModel:
+        """加载模型；若指定时间轴，则加载后立即播放。
 
         :param path: .psb 文件路径
+        :param timeline: 可选的时间轴索引或标签
         :returns: 已解析的 EmoteModel
         :raises EmoteModelError: 模型或图集不受支持时抛出
         """
@@ -144,17 +179,23 @@ class EmoteGL(GLBase):
             mesh_segments=self._mesh_segments,
             max_depth=self._max_depth,
         )
+        index = self._resolve_timeline(timeline, model)
         self._reset_model_state(model)
 
         bounds = model.chara_bounds
         if bounds is None:
-            bounds = model.UnscaledBounds(model.Evaluate(0.0))
+            bounds = model._unscaled_bounds(model._evaluate(0.0))
         if bounds is not None and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
             self._fit_bounds = bounds
 
+        if index is not None:
+            self._timeline_index = index
+            self._playing = True
         self._pose_dirty = True
         self._rebuild_geometry()
         return model
+
+    LoadModel = _load_model
 
     def ClearModel(self) -> None:
         """卸载当前模型，同时保留已初始化的 OpenGL 对象。"""
@@ -168,26 +209,30 @@ class EmoteGL(GLBase):
         self._model = model
         self._timeline_index = None
         self._timeline_time = 0.0
+        self._last_frame_time = None
         self._parameters.clear()
-        self._zoom = 1.0
+        self._scale = 1.0
+        self._rotation = 0.0
         self._pan = [0.0, 0.0]
         self._fit_bounds = None
         self._last_pose_parameters = None
         metadata = model.metadata if model is not None else None
-        self._physics.Reset(metadata)
-        self._blink.Reset(metadata)
-        self._mouse_follow.Reset(metadata)
+        self._physics._reset(metadata)
+        self._blink._reset(metadata)
+        self._mouse_follow._reset(metadata)
         self._physics_seconds = 0.0
 
-    def SetTimeline(self, timeline: int | str | None) -> None:
+    def _set_timeline(self, timeline: int | str | None) -> None:
         """按索引或标签选择时间轴；传入 None 回到默认姿态。
 
         :param timeline: 时间轴索引、标签或 None
         :raises EmoteModelError: 未加载模型或标签不存在时抛出
         """
-        self._timeline_index = self._resolve_timeline(timeline)
+        self._timeline_index = self._resolve_timeline(timeline, self._model)
         self._timeline_time = 0.0
         self._pose_dirty = True
+
+    SetTimeline = _set_timeline
 
     def SeekTimeline(self, frame: float) -> None:
         """设置当前时间轴帧。
@@ -199,7 +244,7 @@ class EmoteGL(GLBase):
         if timeline is None:
             raise EmoteModelError("no timeline is selected")
 
-        self._timeline_time = timeline.SampleTime(max(0.0, float(frame)))
+        self._timeline_time = timeline._sample_time(float(frame))
         self._pose_dirty = True
 
     def PlayTimeline(self, timeline: int | str | None = None, *, restart: bool = True) -> bool:
@@ -212,20 +257,21 @@ class EmoteGL(GLBase):
         if self._model is None:
             return False
 
+        index = self._timeline_index
         if timeline is not None:
-            self.SetTimeline(timeline)
-
-        if self._timeline_index is None:
+            index = self._resolve_timeline(timeline, self._model)
+        if index is None:
             return False
 
-        if restart:
+        if index != self._timeline_index or restart:
+            self._timeline_index = index
             self._timeline_time = 0.0
             self._pose_dirty = True
 
-        self.SetPlaying(True)
+        self._set_playing(True)
         return True
 
-    def SetPlaying(self, playing: bool) -> None:
+    def _set_playing(self, playing: bool) -> None:
         """设置播放状态；播放结束后再次调用可从头重播非循环时间轴。"""
         self._playing = bool(playing)
         timeline = self.timeline
@@ -240,21 +286,33 @@ class EmoteGL(GLBase):
             self._timeline_time = 0.0
             self._pose_dirty = True
 
-    def SetSpeed(self, speed: float) -> None:
+    SetPlaying = _set_playing
+
+    def _set_speed(self, speed: float) -> None:
         """设置时间轴播放速度倍率。
 
         :param speed: 速度倍率；负数按 0 处理
         """
         self._speed = max(0.0, float(speed))
 
-    def Advance(self, seconds: float) -> bool:
+    SetSpeed = _set_speed
+
+    def _advance(self, seconds: float | None = None) -> bool:
         """按真实经过秒数推进时间轴和已启用的自动动画。
 
-        :param seconds: 经过的秒数，内部按 60 帧/秒换算
+        :param seconds: 经过的秒数；省略则自动计时，单步最多 0.1 秒
         :returns: 是否发生了需要重绘的可见状态变化
         """
         if self._model is None:
             return False
+
+        if seconds is None:
+            now = time.perf_counter()
+            previous = self._last_frame_time
+            seconds = min(now - previous, 0.1) if previous is not None else 0.0
+            self._last_frame_time = now
+        else:
+            self._last_frame_time = None
 
         dt = max(0.0, float(seconds)) * self._speed
         if dt == 0:
@@ -263,27 +321,36 @@ class EmoteGL(GLBase):
         changed = False
         if self._playing and self._timeline_index is not None:
             timeline = self._model.timelines[self._timeline_index]
-            # 把秒换算为时间轴帧；循环时间轴会回绕，单次时间轴会截断。
-            next_time = timeline.SampleTime(self._timeline_time + dt * 60.0)
+            next_time = timeline._sample_time(self._timeline_time + dt * 60.0)
             if not timeline.loops and next_time >= timeline.duration > 0:
                 self._playing = False
             if next_time != self._timeline_time:
                 self._timeline_time = next_time
                 changed = True
 
-        if self._blink.Update(dt):
+        if self._blink._update(dt):
             changed = True
-        if self._mouse_follow.Enabled:
+        if self._mouse_follow.enabled:
             self._sync_mouse_viewport()
-            if self._mouse_follow.Update(dt):
+            if self._mouse_follow._update(dt):
                 changed = True
-        if self._physics.Enabled:
+        if self._physics.enabled:
             self._physics_seconds += dt
             changed = True
 
         if changed:
             self._pose_dirty = True
         return changed
+
+    Advance = _advance
+
+    def Render(self, seconds: float | None = None) -> None:
+        """在当前 OpenGL 上下文中推进并绘制一帧。
+
+        :param seconds: 经过的秒数；省略则自动计时，无需先调用 Advance
+        """
+        self._advance(seconds)
+        self._draw()
 
     def SetParameter(self, name: str, value: float) -> None:
         """设置一个手工 E-mote 参数覆盖。
@@ -299,7 +366,7 @@ class EmoteGL(GLBase):
         self._parameters.clear()
         self._pose_dirty = True
 
-    def SetPhysicsSystemEnable(self, enabled: bool) -> None:
+    def SetPhysics(self, enabled: bool = True) -> None:
         """打开或关闭物理演算。
 
         物理系统默认关闭。启用后，下一次重建几何时会先求值锚点，再按
@@ -307,38 +374,38 @@ class EmoteGL(GLBase):
 
         :param enabled: 是否启用物理演算
         """
-        if self._physics.SetEnable(enabled):
+        if self._physics._set_enabled(enabled):
             self._physics_seconds = 0.0
             self._pose_dirty = True
 
-    def SetMouseFollowEnable(self, enabled: bool) -> None:
+    SetPhysicsSystemEnable = SetPhysics
+
+    def SetMouseFollow(self, enabled: bool = True) -> None:
         """打开或关闭指针跟随。
 
-        指针跟随默认关闭；启用后使用 :meth:`SetMousePosition` 设置的指针位置，
-        映射为视线、头部和身体的朝向参数。
+        位置通过 :meth:`SetMousePosition` 由宿主提供；没有坐标时不覆盖动画参数。
 
         :param enabled: 是否启用指针跟随
         """
-        if self._mouse_follow.SetEnable(enabled):
+        if self._mouse_follow._set_enabled(enabled):
             self._pose_dirty = True
 
-    def SetMousePosition(self, x: float, y: float) -> None:
-        """设置视口内的指针位置，供指针跟随使用。
+    SetMouseFollowEnable = SetMouseFollow
 
-        :param x: 视口的逻辑像素 x 坐标
-        :param y: 视口的逻辑像素 y 坐标
-        :raises ValueError: 坐标不是有限数值时抛出
+    def SetMousePosition(self, x: float, y: float) -> None:
+        """设置指针跟随的目标，由 :meth:`Render` 或 :meth:`Advance` 平滑更新。
+
+        :param x: 相对于视口左上角的逻辑像素 x 坐标
+        :param y: 相对于视口左上角的逻辑像素 y 坐标
+        :raises ValueError: 坐标不是有限值时抛出
         """
-        x = float(x)
-        y = float(y)
+        x, y = float(x), float(y)
         if not (math.isfinite(x) and math.isfinite(y)):
             raise ValueError("mouse position must be finite")
         self._sync_mouse_viewport()
-        self._mouse_follow.SetPointer(x, y)
-        if self._mouse_follow.Enabled:
-            self._pose_dirty = True
+        self._mouse_follow._set_pointer(x, y)
 
-    def SetBlinkEyeEnable(self, enabled: bool) -> None:
+    def SetBlink(self, enabled: bool = True) -> None:
         """打开或关闭自动眨眼。
 
         自动眨眼默认关闭；启用后读取模型的 eyeControl 元数据，按随机间隔
@@ -346,12 +413,15 @@ class EmoteGL(GLBase):
 
         :param enabled: 是否启用自动眨眼
         """
-        if self._blink.SetEnable(enabled):
+        if self._blink._set_enabled(enabled):
             self._pose_dirty = True
 
+    SetBlinkEyeEnable = SetBlink
+
     def FitView(self) -> None:
-        """重新把模型适配到视口，并清除缩放和平移。"""
-        self._zoom = 1.0
+        """重新适配视口，并重置缩放、旋转和平移。"""
+        self._scale = 1.0
+        self._rotation = 0.0
         self._pan = [0.0, 0.0]
         self._pose_dirty = True
 
@@ -365,23 +435,55 @@ class EmoteGL(GLBase):
         self._pan[1] += float(dy)
         self._pose_dirty = True
 
+    def SetRotation(self, degrees: float) -> None:
+        """围绕模型中心设置绝对旋转角度。
+
+        :param degrees: 角度；正值顺时针，0 表示不旋转
+        :raises ValueError: 角度不是有限值时抛出
+        """
+        degrees = float(degrees)
+        if not math.isfinite(degrees):
+            raise ValueError("rotation must be finite")
+        degrees %= 360.0
+        if degrees != self._rotation:
+            self._rotation = degrees
+            self._pose_dirty = True
+
+    def SetScale(self, scale: float) -> None:
+        """围绕模型中心设置相对于自动适配尺寸的绝对倍率。
+
+        :param scale: 有限正数；1 表示自动适配尺寸
+        :raises ValueError: 倍率不是有限正数时抛出
+        """
+        self._set_scale(self._positive_scale(scale))
+
     def ZoomBy(self, factor: float) -> None:
-        """以视口中心为锚点缩放。
+        """在当前倍率上进行相对缩放。
 
         :param factor: 缩放倍率，必须大于 0
-        :raises ValueError: 倍率不是正数时抛出
+        :raises ValueError: 倍率不是有限正数时抛出
         """
-        factor = float(factor)
-        if factor <= 0:
-            raise ValueError("factor must be greater than 0")
+        scale = self._scale * self._positive_scale(factor)
+        self._set_scale(min(8.0, max(0.1, scale)))
 
-        self._zoom = min(8.0, max(0.1, self._zoom * factor))
-        self._pose_dirty = True
+    @staticmethod
+    def _positive_scale(value: float) -> float:
+        value = float(value)
+        if not math.isfinite(value) or value <= 0.0:
+            raise ValueError("scale must be finite and greater than 0")
+        return value
 
-    def _resolve_timeline(self, timeline: int | str | None) -> int | None:
+    def _set_scale(self, scale: float) -> None:
+        if scale != self._scale:
+            self._scale = scale
+            self._pose_dirty = True
+
+    @staticmethod
+    def _resolve_timeline(timeline: int | str | None, model: EmoteModel | None) -> int | None:
         """把时间轴索引、标签或 None 转换为索引。
 
         :param timeline: 时间轴索引、标签或 None
+        :param model: 时间轴所属模型
         :returns: 解析后的索引或 None
         :raises EmoteModelError: 未加载模型或标签不存在时抛出
         :raises TypeError: 既不是索引、标签也不是 None 时抛出
@@ -390,55 +492,62 @@ class EmoteGL(GLBase):
         if timeline is None:
             return None
 
-        if self._model is None:
+        if model is None:
             raise EmoteModelError("no model is loaded")
 
         if isinstance(timeline, str):
-            return self._model.TimelineIndex(timeline)
+            return model._timeline_index(timeline)
 
         if isinstance(timeline, bool) or not isinstance(timeline, int):
             raise TypeError("timeline must be an index, label or None")
 
-        if timeline < 0 or timeline >= len(self._model.timelines):
+        if timeline < 0 or timeline >= len(model.timelines):
             raise IndexError(timeline)
         return timeline
 
     def _sync_mouse_viewport(self) -> None:
-        self._mouse_follow.SetViewport(
+        self._mouse_follow._set_viewport(
             self._width,
             self._height,
             self._width / 2.0 + self._pan[0],
             self._height / 2.0 + self._pan[1],
         )
 
-    def _view_parameters(self) -> tuple[float, float, float]:
-        """返回当前视口、缩放和平移对应的缩放值、水平平移和垂直平移。"""
-        if self._fit_bounds is None:
-            return 1.0, 0.0, 0.0
+    def _view_transform(self) -> _Transform:
+        scale = self._scale
+        pivot_x = pivot_y = 0.0
+        x, y = self._pan
+        if self._fit_bounds is not None:
+            left, top, right, bottom = self._fit_bounds
+            # 自动适配以未旋转的边界为准，避免转动时模型大小变化。
+            scale *= min(self._width / (right - left), self._height / (bottom - top)) * 0.94
+            pivot_x, pivot_y = (left + right) / 2.0, (top + bottom) / 2.0
+            x += self._width / 2.0
+            y += self._height / 2.0
 
-        # 在视口内保留 6% 边距适配，再应用缩放和平移。
-        left, top, right, bottom = self._fit_bounds
-        scale = min(self._width / (right - left), self._height / (bottom - top)) * 0.94 * self._zoom
-        pan_x = self._width / 2.0 - (left + right) / 2.0 * scale + self._pan[0]
-        pan_y = self._height / 2.0 - (top + bottom) / 2.0 * scale + self._pan[1]
-        return scale, pan_x, pan_y
+        angle = math.radians(self._rotation)
+        cos = math.cos(angle) * scale
+        sin = math.sin(angle) * scale
+        return _Transform(
+            a=cos, b=sin, c=-sin, d=cos,
+            x=x - cos * pivot_x + sin * pivot_y,
+            y=y - sin * pivot_x - cos * pivot_y,
+        )
 
     def _build_pose_parameters(self, model: EmoteModel) -> dict[str, float]:
-        parameters = model.ComputeParameters(
+        parameters = model._compute_parameters(
             self._timeline_index, self._timeline_time, self._parameters
         )
-        if self._mouse_follow.Enabled and self._mouse_follow.Targets:
-            self._sync_mouse_viewport()
-            self._mouse_follow.Apply(parameters)
-        self._blink.Apply(parameters)
-        if self._physics.Enabled:
+        self._mouse_follow._apply(parameters)
+        self._blink._apply(parameters)
+        if self._physics.enabled:
             # 锚点取自上一轮物理输出叠加后的姿态；手工参数始终优先。
-            anchors = dict.fromkeys(self._physics.AnchorLabels, (0.0, 0.0, 0.0))
-            anchor_parameters = {**parameters, **self._physics.Outputs, **self._parameters}
-            model.Evaluate(0.0, parameters=anchor_parameters, anchors=anchors)
-            self._physics.Update(self._physics_seconds, anchors)
+            anchors = dict.fromkeys(self._physics.anchor_labels, (0.0, 0.0, 0.0))
+            anchor_parameters = {**parameters, **self._physics.outputs, **self._parameters}
+            model._evaluate(0.0, parameters=anchor_parameters, anchors=anchors)
+            self._physics._update(self._physics_seconds, anchors)
             self._physics_seconds = 0.0
-            parameters.update(self._physics.Outputs)
+            parameters.update(self._physics.outputs)
         parameters.update(self._parameters)
         return parameters
 
@@ -451,9 +560,9 @@ class EmoteGL(GLBase):
 
         started = time.perf_counter()
         pose_parameters = self._build_pose_parameters(model)
-        draws = model.Evaluate(0.0, parameters=pose_parameters)
+        draws = model._evaluate(0.0, parameters=pose_parameters)
 
-        scale, pan_x, pan_y = self._view_parameters()
+        view = self._view_transform()
         vertex_count = sum(len(item.vertices) for item in draws)
         vertex_data = np.empty((vertex_count, 4), dtype=np.float32)
         batches: list[tuple[int, int, int, float]] = []
@@ -462,8 +571,7 @@ class EmoteGL(GLBase):
         for item in draws:
             count = len(item.vertices)
             array = vertex_data[offset:offset + count]
-            array[:, 0] = item.vertices[:, 0] * scale + pan_x
-            array[:, 1] = item.vertices[:, 1] * scale + pan_y
+            array[:, 0], array[:, 1] = view.point(item.vertices[:, 0], item.vertices[:, 1])
             array[:, 2:4] = item.vertices[:, 2:4]
             batches.append((item.atlas_index, offset, count, item.opacity))
             offset += count
@@ -475,6 +583,10 @@ class EmoteGL(GLBase):
         self._last_pose_parameters = pose_parameters
         self._geometry_version += 1
         self._pose_dirty = False
+
+    def _release(self) -> None:
+        super()._release()
+        self._last_frame_time = None
 
     def _texture_token(self) -> object:
         """以当前模型实例作为纹理缓存令牌。"""
