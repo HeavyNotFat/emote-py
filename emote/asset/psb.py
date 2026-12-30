@@ -266,14 +266,16 @@ def DecryptPsb(data: bytes, key: int | None = None) -> bytes:
 
 
 def UnwrapPsb(data: bytes) -> bytes:
-    """移除 LZ4、PSZ 或 MDF 外壳并返回原始 PSB 字节。
+    """移除外壳及 GeMote 资源压缩，返回原始 PSB 字节。
 
-    :param data: 带外壳的 PSB 字节
+    :param data: 裸 PSB、GeMote 资源压缩或受支持的容器字节
     :returns: 以 PSB 签名开头的 PSB 字节
     :raises PsbError: 外壳不受支持或损坏时抛出
     """
+    from .compression import _restore_psb_resources
+
     if data.startswith(b"PSB\0"):
-        return data
+        return _restore_psb_resources(data)
 
     # 标准 LZ4 帧魔数。
     if data.startswith(b"\x04\x22\x4D\x18"):
@@ -303,8 +305,9 @@ def UnwrapPsb(data: bytes) -> bytes:
     else:
         raise PsbError(f"unsupported PSB wrapper signature: {data[:8].hex(' ')}")
 
-    if not pure.startswith(b"PSB\0"): raise PsbError("decompressed payload is not a PSB stream")
-    return pure
+    if not pure.startswith(b"PSB\0"):
+        raise PsbError("decompressed payload is not a PSB stream")
+    return _restore_psb_resources(pure)
 
 
 class PsbReader:

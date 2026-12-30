@@ -434,7 +434,7 @@ class ArchitectureTests(unittest.TestCase):
             ROOT / "emote" / "__init__.py",
             *sorted((ROOT / "emote" / "asset").glob("*.py")),
             *sorted((ROOT / "emote" / "shader").glob("*.py")),
-            *sorted((ROOT / "emote" / "operation").glob("*.py")),
+            *sorted((ROOT / "emote" / "operation").rglob("*.py")),
         ]
         forbidden = ("PyQt", "PySide", "QOpenGLWidget", "QWidget", "QApplication")
         for path in core_files:
@@ -613,6 +613,20 @@ class RawOpenGLTests(unittest.TestCase):
             self.assertGreater(gl.vertex_count, 0)
             self.assertFalse(image.isNull())
             self.assertGreater(_content_fraction(image), 0.05)
+
+            gl.SetColor((255, 0, 0))
+            gl.Draw()
+            tinted = framebuffer.toImage()
+            self.assertGreater(_changed_fraction(image, tinted), 0.01)
+
+            gl.SetMask(np.array([[True, False]], dtype=bool), rect=(0, 0, 320, 360))
+            gl.Draw()
+            masked = framebuffer.toImage()
+            self.assertEqual(_content_fraction(masked.copy(250, 0, 70, 360)), 0.0)
+            gl.SetMask()
+            gl.SetColor()
+            gl.Draw()
+            self.assertLess(_changed_fraction(image, framebuffer.toImage(), threshold=0), 0.001)
         finally:
             gl.Release()
             framebuffer.release()

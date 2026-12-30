@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
 from ..asset import EmoteModel, EmoteModelError, Timeline
+from ..asset._sampling import _ALPHA_CUTOFF
 from ..asset.geometry import _Transform
 from ..operation import BlinkSystem, MouseFollowSystem, PhysicsSystem
+from ..operation.lip_sync import _LipSync
+from ..operation.sensor.hit_test import _hit_test
 from .gl_api import GLBase, _DEFAULT_BACKGROUND
 from .shaders import FRAGMENT_SHADER, VERTEX_SHADER
 
@@ -61,6 +65,7 @@ class EmoteGL(GLBase):
         self._scale = 1.0
         self._rotation = 0.0
         self._pan = [0.0, 0.0]
+        self._viewport_origin = (0.0, 0.0)
         self._fit_bounds: tuple[float, float, float, float] | None = None
         self._last_evaluation = 0.0
         self._last_pose_parameters: dict[str, float] | None = None
@@ -68,6 +73,8 @@ class EmoteGL(GLBase):
         self._physics = PhysicsSystem()
         self._blink = BlinkSystem()
         self._mouse_follow = MouseFollowSystem()
+        self._lip_sync = _LipSync()
+        self._lip_started_at: float | None = None
         self._physics_seconds = 0.0
 
         self._physics._set_enabled(physics)
@@ -220,6 +227,8 @@ class EmoteGL(GLBase):
         self._physics._reset(metadata)
         self._blink._reset(metadata)
         self._mouse_follow._reset(metadata)
+        self._lip_sync._reset()
+        self._lip_started_at = None
         self._physics_seconds = 0.0
 
     def _set_timeline(self, timeline: int | str | None) -> None:
@@ -309,16 +318,26 @@ class EmoteGL(GLBase):
         if seconds is None:
             now = time.perf_counter()
             previous = self._last_frame_time
-            seconds = min(now - previous, 0.1) if previous is not None else 0.0
+            elapsed = max(0.0, now - previous) if previous is not None else 0.0
             self._last_frame_time = now
+            dt = min(elapsed, 0.1) * self._speed
+            lip_elapsed = elapsed
+            if self._lip_started_at is not None:
+                start = self._lip_started_at
+                if previous is not None:
+                    start = max(previous, start)
+                lip_elapsed = max(0.0, now - start)
         else:
             self._last_frame_time = None
+            lip_elapsed = max(0.0, float(seconds))
+            dt = lip_elapsed * self._speed
 
-        dt = max(0.0, float(seconds)) * self._speed
+        self._lip_started_at = None
+        changed = self._lip_sync._update(lip_elapsed)
         if dt == 0:
-            return False
+            self._pose_dirty |= changed
+            return changed
 
-        changed = False
         if self._playing and self._timeline_index is not None:
             timeline = self._model.timelines[self._timeline_index]
             next_time = timeline._sample_time(self._timeline_time + dt * 60.0)
@@ -405,6 +424,74 @@ class EmoteGL(GLBase):
         self._sync_mouse_viewport()
         self._mouse_follow._set_pointer(x, y)
 
+    def SetViewportOrigin(self, x: float, y: float) -> None:
+        """记录视口左上角的全局逻辑像素坐标，供 :meth:`IsInModelArea` 使用。
+
+        :param x: 视口左上角的全局 x 坐标
+        :param y: 视口左上角的全局 y 坐标
+        :raises ValueError: 坐标不是有限值时抛出
+        """
+        origin = (float(x), float(y))
+        if not all(map(math.isfinite, origin)):
+            raise ValueError("viewport origin must be finite")
+        self._viewport_origin = origin
+
+    def IsInModelArea(self, x: float, y: float) -> bool:
+        """判断屏幕位置是否命中模型的可见区域；无需 OpenGL 上下文。
+
+        :param x: 屏幕全局逻辑像素 x 坐标
+        :param y: 屏幕全局逻辑像素 y 坐标
+        :returns: 是否命中当前姿态中未被遮罩或透明度剔除的模型网格
+        """
+        model = self._model
+        if model is None:
+            return False
+        x = float(x) - self._viewport_origin[0]
+        y = float(y) - self._viewport_origin[1]
+        if not (0 <= x < self._width and 0 <= y < self._height):
+            return False
+        alpha = self._material._alpha_at(x, y, self._width, self._height)
+        if alpha <= _ALPHA_CUTOFF:
+            return False
+        if self._pose_dirty:
+            self._rebuild_geometry()
+        return _hit_test(x, y, self._vertex_data, self._batches, model.atlases, alpha=alpha)
+
+    async def LipSyncAsync(
+        self,
+        path: str | Path,
+        *,
+        parameter: str | None = None,
+        closed: float | None = None,
+        opened: float | None = None,
+        clock: Callable[[], float] | None = None,
+    ) -> float:
+        """异步分析 PCM WAV，随后在帧循环中按音量驱动嘴部，不播放音频。
+
+        :param path: PCM WAV 路径
+        :param parameter: 口型参数名；省略时在模型中自动查找
+        :param closed: 闭嘴数值；省略时自动取模型范围
+        :param opened: 张嘴数值；省略时自动取模型范围
+        :param clock: 返回播放器位置（秒）的回调；省略时用帧间隔推进
+        :returns: 音频时长（秒）；请求作废时返回 0
+        :raises EmoteModelError: 没有加载模型时抛出
+        """
+        if self._model is None:
+            raise EmoteModelError("no model is loaded")
+        duration = await self._lip_sync._start(
+            path, self._model.metadata, parameter=parameter, closed=closed, opened=opened, clock=clock,
+        )
+        if duration > 0.0:
+            self._lip_started_at = time.perf_counter()
+            self._pose_dirty = True
+        return duration
+
+    def StopLipSync(self) -> None:
+        """停止口型并恢复原来的嘴部参数，未完成的分析不会生效。"""
+        self._lip_sync._reset()
+        self._lip_started_at = None
+        self._pose_dirty = True
+
     def SetBlink(self, enabled: bool = True) -> None:
         """打开或关闭自动眨眼。
 
@@ -417,6 +504,25 @@ class EmoteGL(GLBase):
             self._pose_dirty = True
 
     SetBlinkEyeEnable = SetBlink
+
+    def SetColor(self, color: tuple[float, ...] | None = None) -> None:
+        """对模型图层乘上 RGB/RGBA，不改变窗口背景。
+
+        :param color: 0..255 的 RGB 或 RGBA；None 恢复原色
+        :raises ValueError: 分量个数或范围无效时抛出
+        """
+        self._material._set_color(color)
+
+    def SetMask(
+        self, image: np.ndarray | None = None, *, rect: tuple[float, float, float, float] | None = None
+    ) -> None:
+        """设置按视口投影的 Alpha 遮罩；遮罩范围外不绘制模型。
+
+        :param image: uint8/bool 灰度图或 RGBA 数组；None 清除遮罩
+        :param rect: 相对于视口的 (x, y, 宽, 高)；省略时覆盖整个视口
+        :raises ValueError: 图像类型、形状或范围无效时抛出
+        """
+        self._material._set_mask(image, rect)
 
     def FitView(self) -> None:
         """重新适配视口，并重置缩放、旋转和平移。"""
@@ -548,6 +654,7 @@ class EmoteGL(GLBase):
             self._physics._update(self._physics_seconds, anchors)
             self._physics_seconds = 0.0
             parameters.update(self._physics.outputs)
+        self._lip_sync._apply(parameters)
         parameters.update(self._parameters)
         return parameters
 
@@ -586,6 +693,10 @@ class EmoteGL(GLBase):
 
     def _release(self) -> None:
         super()._release()
+        if self._lip_sync.active:
+            self._pose_dirty = True
+        self._lip_sync._reset()
+        self._lip_started_at = None
         self._last_frame_time = None
 
     def _texture_token(self) -> object:

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from .asset import Atlas, AtlasCollection, AtlasError, DecryptPsb, DrawItem, EmoteModel
+from .asset import Atlas, AtlasCollection, AtlasError, Compress, DecryptPsb, DrawItem, EmoteModel
 from .asset import EmoteModelError, Icon, PsbDocument, PsbError, PsbHeader, PsbReader
-from .asset import PsbResourceRef, ReadPsb, Timeline, UnwrapPsb
+from .asset import PsbResourceRef, ReadPsb, Timeline, Uncompress, UnwrapPsb
 from .shader import FRAGMENT_SHADER, VERTEX_SHADER, EmoteGL, GLBase
 
 __version__ = "0.1.0"
@@ -13,6 +13,7 @@ __all__ = [
     "Atlas",
     "AtlasCollection",
     "AtlasError",
+    "Compress",
     "DecryptPsb",
     "DrawItem",
     "EmoteGL",
@@ -27,5 +28,6 @@ __all__ = [
     "PsbResourceRef",
     "ReadPsb",
     "Timeline",
+    "Uncompress",
     "UnwrapPsb",
 ]

@@ -71,7 +71,7 @@ The `emote` package exports the following public APIs:
 | Animation     | `Timeline`                           |
 | Rendering     | `DrawItem`                           |
 | Textures      | `Atlas`, `AtlasCollection`           |
-| PSB Utilities | `ReadPsb`, `DecryptPsb`, `UnwrapPsb` |
+| PSB Utilities | `ReadPsb`, `DecryptPsb`, `UnwrapPsb`, `Compress`, `Uncompress` |
 | PSB Parsing   | `PsbReader`                          |
 
 # OpenGL Rendering
@@ -207,6 +207,34 @@ Effects continue when the timeline is paused and stop when playback speed is zer
 
 Run the operation demo with [examples/pyqt5_operation.py](examples/pyqt5_operation.py); press `P`, `M` and `B` to toggle physics, pointer follow and automatic blink. Window transparency is demonstrated separately in [examples/pyqt5_translucent_background.py](examples/pyqt5_translucent_background.py) and does not involve the operation systems.
 
+## Global Hit Testing, Tint, and Masks
+
+```python
+import numpy as np
+
+gl.SetViewportOrigin(window_x, window_y)
+gl.SetColor((255, 210, 190, 230))
+gl.SetMask(np.array([[255, 0]], dtype=np.uint8), rect=(0, 0, 320, 400))
+hit = gl.IsInModelArea(screen_x, screen_y)
+```
+
+- `IsInModelArea(x, y)` takes global **logical screen pixels**. Update the viewport's global top-left with `SetViewportOrigin()` when it is created or moved, including moves between displays. Use `widget.mapToGlobal(QPoint(0, 0))` in Qt, as in the desktop pet example. `SetMousePosition()` still takes viewport-local coordinates.
+- Hit testing uses the transformed mesh, base-level atlas alpha, layer opacity and the mask. It does not require an OpenGL context and does not test occlusion by other windows. GPU mipmaps can slightly change the edge of a heavily minified model.
+- `SetColor()` multiplies model RGB/RGBA in `0..255` without affecting the window background. Call with no argument to reset.
+- `SetMask()` accepts a `uint8` or `bool` mask, either a 2D alpha plane or RGBA (alpha only). The optional viewport-local `(x, y, width, height)` rectangle clips the model outside its bounds and defaults to the whole viewport. Call with no argument to reset. This runtime mask does not interpret embedded PSB masking metadata.
+
+## Asynchronous Lip Sync
+
+```python
+duration = await gl.LipSyncAsync("speech.wav", clock=player_position_seconds)
+# Play the same WAV in the host, and keep calling gl.Render().
+# gl.StopLipSync() releases the override early.
+```
+
+`LipSyncAsync()` analyzes local 8/16/24/32-bit integer PCM WAV audio on a worker thread. It drives mouth opening from audio energy; it does not play audio or recognize phonemes. Pass a playback-position callback in seconds for synchronization, or omit it to advance by frame time independently of the animation speed. The default labels are `face_mouth_open` and `mouth_open`; use `parameter`, `closed`, and `opened` for other models. Ending, stopping, or loading a new model releases the override. Explicit `SetParameter()` values take precedence.
+
+`no usable lip sync parameter` means the default control name or a valid range was not found. In the [lip-sync example](examples/pyqt5_lip_sync.py), select the model's actual mouth control and verify that the two endpoint values differ. Use another model if the current one has no mouth control.
+
 ## Public Properties
 
 ### Model and Animation State
@@ -302,7 +330,7 @@ Both integrations exclusively use the public `EmoteGL` API. Neither directly man
 Use `EmoteGL(..., background=None)` or `SetBackground()` to clear to transparent. Before showing the window, the Qt host must also request an 8-bit alpha buffer and make its top-level window translucent and frameless. The demos resize the window instead of entering native fullscreen. On Windows they leave one logical pixel at the bottom: an exact screen fit can trigger the [fullscreen OpenGL compositing limitation](https://doc.qt.io/archives/qt-5.15/windows-issues.html#fullscreen-opengl-based-windows) even for a borderless window.
 
 ```powershell
-python -m examples.pyqt5_desktop_pet --fullscreen
+python examples/pyqt5_desktop_pet.py
 ```
 
 Press `F11` in either the [transparent window demo](examples/pyqt5_translucent_background.py) or the [desktop pet demo](examples/pyqt5_desktop_pet.py) to toggle borderless fullscreen and restore the original bounds.
@@ -435,6 +463,18 @@ The following PSB utilities are exported directly from the `emote` package.
 | `ReadPsb(path, key=None)`    | Reads and parses a PSB file.             |
 | `UnwrapPsb(data)`            | Unwraps supported PSB container formats. |
 | `DecryptPsb(data, key=None)` | Decrypts PSB data.                       |
+| `Compress(source, destination, *, level=9)` | Shrinks internal resource chunks losslessly and outputs a `.psb` file. |
+| `Uncompress(source, destination)` | Restores the original PSB byte for byte. |
+
+```python
+from emote import Compress, EmoteGL, Uncompress
+
+Compress("character.psb", "character-small.psb")
+gl = EmoteGL("character-small.psb")
+Uncompress("character-small.psb", "character-restored.psb")
+```
+
+Compression replaces only resource chunks where there is a net saving. It preserves the `PSB\0` signature and the original model data, without using ZIP or resampling textures. It supports bare, unencrypted PSB v2/v3/v4 up to 512 MiB. Incompressible input is copied unchanged, and the destination must differ from the source. **The compressed output uses the GeMote resource extension**: this library loads it directly, but third-party tools should receive the file produced by `Uncompress()`.
 
 For lower-level parsing operations, use `PsbReader`:
 
@@ -446,6 +486,22 @@ result = reader.Parse()
 ```
 
 # Testing and Examples
+
+## Feature Examples
+
+Run each example as a standalone script in an IDE or from the project root. No arguments are required, and all four feature demos use opaque windows. The hit-testing and color scripts load `examples/chara.psb` by default; edit their `MODEL_PATH` to use a different model.
+
+- [Model hit testing](examples/pyqt5_model_area.py): move the pointer between the model and the background to see its global coordinates and hit status.
+- [Asynchronous lip sync](examples/pyqt5_lip_sync.py): open a model, choose or enter its mouth control, check the endpoints, and choose a PCM WAV. Click **播放并同步** (Play and sync). Audio playback requires QtMultimedia.
+- [Color and mask](examples/pyqt5_color_mask.py): toggle warm tint and a left-half alpha mask independently.
+- [PSB compression and restoration](examples/psb_compression.py): select the source and a new output path in the window. Compress or restore and compare the file sizes.
+
+```powershell
+python examples/pyqt5_model_area.py
+python examples/pyqt5_lip_sync.py
+python examples/pyqt5_color_mask.py
+python examples/psb_compression.py
+```
 
 ## Running Automated Tests
 
@@ -460,6 +516,8 @@ Run the test suite:
 ```powershell
 python -m unittest tests.pyqt5_test -v
 python -m unittest tests.effects_test -v
+python -m unittest -v tests.compression_test tests.hit_test tests.lip_sync_test tests.material_test
+python -m unittest -v tests.examples_test
 ```
 
 `tests.effects_test` covers physics, pointer follow, automatic blinking and effect switches without an OpenGL context. The two physics integration-step unit tests run without a sample model; the model-dependent tests skip when the model is missing.
@@ -530,7 +588,7 @@ engine.
 
 | Category          | Supported Functionality                                                                              |
 |-------------------|------------------------------------------------------------------------------------------------------|
-| PSB Formats       | Raw `PSB\0`, LZ4 frames, PSZ, and MDF containers.                                                    |
+| PSB Formats       | Raw `PSB\0`, LZ4, PSZ, MDF, and GeMote lossless resource compression. |
 | Texture Formats   | RGBA8 atlases, `ems` RGBA byte order, and `win` BGRA byte order.                                     |
 | Layer Hierarchy   | Recursive sub-motions (`type 3`) and parameterized `frameList` evaluation.                           |
 | Keyframes         | Type 3 interpolated keyframes and type 2 discrete keyframes.                                         |
@@ -539,8 +597,8 @@ engine.
 | Mesh Deformation  | Bicubic Bézier deformation using 16 control points.                                                  |
 | Rendering Order   | Depth and priority sorting.                                                                          |
 | Animation         | Timeline easing, differential timelines, and automatic stopping at the end of non-looping timelines. |
-| Operations        | Opt-in bust/hair/accessory physics, pointer follow, and automatic blinking.                            |
-| Texture Rendering | Standard alpha blending, linear filtering, and mipmaps.                                              |
+| Operations        | Physics, pointer follow, model hit testing, automatic blink, and asynchronous amplitude-based lip sync. |
+| Texture Rendering | Alpha blending, linear filtering, mipmaps, model tint, and viewport alpha masking. |
 | Display           | High-DPI support and automatic viewport fitting.                                                     |
 | Interaction       | Model drag-and-drop, panning, and zooming.                                                           |
 
@@ -550,12 +608,12 @@ The following functionality is not currently implemented:
 
 | Category             | Unsupported Functionality                                                             |
 |----------------------|---------------------------------------------------------------------------------------|
-| Lip Sync             | Automatic lip synchronization.                                                         |
+| Lip Sync             | Phoneme recognition and viseme mapping. |
 | Transitions          | `transitionControl`.                                                                  |
 | Expressions          | Selector expressions.                                                                 |
-| Masking              | Templates and clipping masks.                                                         |
+| Masking              | Embedded PSB templates and per-layer masking. |
 | Blending             | Non-standard blending modes.                                                          |
-| Color Processing     | Vertex coloring, grayscale effects, and color tinting.                                |
+| Color Processing     | Embedded PSB vertex coloring and grayscale effects. |
 | Rendering Modes      | Panorama rendering.                                                                   |
 | Mesh Synchronization | Synchronized child transformations in `meshSyncChildMask`.                            |
 | Coordinate Systems   | XZ coordinate mode.                                                                   |
@@ -563,7 +621,7 @@ The following functionality is not currently implemented:
 
 ### Operation Systems
 
-The optional operation systems cover the model's `bustControl`, `hairControl`, `partsControl` and `eyeControl` metadata, plus pointer input supplied by the host. Physics uses the same 60 Hz fixed substeps as the E-mote model; automatic blink follows the `eyeControl` timing fields. Wind, outer force, automatic lip synchronization and `transitionControl` are not implemented. Physical output parameters can still be assigned manually with `SetParameter()`.
+Physics uses 60 Hz substeps, blinking follows `eyeControl`, and lip sync uses the supplied WAV's audio energy. Wind, external forces, and `transitionControl` are not implemented. `SetParameter()` supports manual overrides.
 
 Unsupported model features and data types raise explicit errors rather than being silently ignored.
 

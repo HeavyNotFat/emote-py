@@ -70,7 +70,7 @@ gl.SetScale(1.2)
 | 动画     | `Timeline`                         |
 | 渲染     | `DrawItem`                         |
 | 纹理     | `Atlas`、`AtlasCollection`          |
-| PSB 工具 | `ReadPsb`、`DecryptPsb`、`UnwrapPsb` |
+| PSB 工具 | `ReadPsb`、`DecryptPsb`、`UnwrapPsb`、`Compress`、`Uncompress` |
 | PSB 解析 | `PsbReader`                        |
 
 # OpenGL 渲染
@@ -204,6 +204,34 @@ gl.SetPhysics()
 
 操作示例见 [examples/pyqt5_operation.py](examples/pyqt5_operation.py)，按 `P`、`M`、`B` 可分别切换物理、指针跟随和自动眨眼。透明无边框窗口单独放在 [examples/pyqt5_translucent_background.py](examples/pyqt5_translucent_background.py)，两者互不混用。
 
+## 全局坐标命中、着色与遮罩
+
+```python
+import numpy as np
+
+gl.SetViewportOrigin(window_x, window_y)
+gl.SetColor((255, 210, 190, 230))
+gl.SetMask(np.array([[255, 0]], dtype=np.uint8), rect=(0, 0, 320, 400))
+hit = gl.IsInModelArea(screen_x, screen_y)
+```
+
+- `IsInModelArea(x, y)` 接收屏幕全局**逻辑像素**。宿主在窗口创建、移动或切换屏幕后，用 `SetViewportOrigin()` 更新绘制区域左上角。Qt 可用 `widget.mapToGlobal(QPoint(0, 0))`；桌宠示例已接入。`SetMousePosition()` 仍接收视口局部坐标。
+- 命中检测使用当前姿态与视图变换后的三角网格、纹理 Alpha、图层透明度及遮罩，不需要 OpenGL 上下文，也不检测其他窗口的遮挡。纹理 Alpha 取基础级采样，极小缩放时的边缘可能与 GPU mipmap 略有差异。
+- `SetColor()` 对模型做 RGB/RGBA 乘色，分量范围 `0..255`，不影响窗口背景。无参调用恢复原色。
+- `SetMask()` 接收灰度/布尔或 RGBA 数组（`uint8` 或 `bool`），RGBA 只使用 Alpha。可选 `rect=(x, y, width, height)` 为视口局部矩形，矩形外隐藏模型；省略时覆盖整个视口。无参调用移除遮罩。这是运行时遮罩，不解析 PSB 内嵌模板或逐图层遮罩。
+
+## 异步口型同步
+
+```python
+duration = await gl.LipSyncAsync("speech.wav", clock=player_position_seconds)
+# 宿主随后播放同一个 WAV，并继续在绘制回调调用 gl.Render()。
+# 需要提前结束时：gl.StopLipSync()
+```
+
+`LipSyncAsync()` 在工作线程分析本地 8/16/24/32 位整数 PCM WAV 的短窗音量，只驱动嘴部开合，不播放声音或识别音素。推荐传入返回播放位置（秒）的 `clock`；不传时随帧间隔推进，与模型时间轴速度无关。优先找 `face_mouth_open` 或 `mouth_open`，也可传 `parameter="...", closed=0, opened=20` 指定参数和范围。停止、播放完毕或换模型时自动解除口型覆盖；同名的手工 `SetParameter()` 始终优先。
+
+如果提示 `no usable lip sync parameter`，说明默认参数名或有效开合范围没有匹配到，不是 WAV 播放失败。在[口型示例](examples/pyqt5_lip_sync.py)中选择模型实际的嘴部参数，并检查两个不同的开合值；模型本身没有嘴部控制时请更换模型。
+
 ## 公开属性
 
 ### 模型与动画状态
@@ -299,7 +327,7 @@ class EmoteView(QOpenGLWidget):
 用 `EmoteGL(..., background=None)` 或 `SetBackground()` 请求透明清屏。Qt 宿主还须在首次显示窗口前设置 8 位 alpha、窗口透明及无边框。示例通过调整窗口大小模拟全屏，不进入原生全屏。Windows 下底部留出 1 个逻辑像素，以避开 OpenGL 窗口恰好铺满屏幕时的[桌面合成限制](https://doc.qt.io/archives/qt-5.15/windows-issues.html#fullscreen-opengl-based-windows)。
 
 ```powershell
-python -m examples.pyqt5_desktop_pet --fullscreen
+python examples/pyqt5_desktop_pet.py
 ```
 
 在 [透明窗口示例](examples/pyqt5_translucent_background.py) 和 [桌宠示例](examples/pyqt5_desktop_pet.py) 中按 `F11` 可切换并恢复原窗口大小和位置。
@@ -432,6 +460,18 @@ gl = EmoteGL(max_depth=512)
 | `ReadPsb(path, key=None)`    | 读取并解析 PSB 文件。    |
 | `UnwrapPsb(data)`            | 解包受支持的 PSB 容器格式。 |
 | `DecryptPsb(data, key=None)` | 解密 PSB 数据。       |
+| `Compress(source, destination, *, level=9)` | 无损缩小 PSB 内部资源块，输出 `.psb`。 |
+| `Uncompress(source, destination)` | 把压缩资源恢复成原始 PSB 字节。 |
+
+```python
+from emote import Compress, EmoteGL, Uncompress
+
+Compress("character.psb", "character-small.psb")
+gl = EmoteGL("character-small.psb")
+Uncompress("character-small.psb", "character-restored.psb")
+```
+
+压缩只替换有净收益的资源块，保留 `PSB\0` 签名及原始模型内容，不套 ZIP、不重采样纹理。支持未加密的裸 PSB v2/v3/v4，最大 512 MiB；无净收益时原样写出，不增大文件。输入与输出必须是不同文件。**输出是 GeMote 的资源压缩扩展**：本库可直接加载，交给第三方工具前应先 `Uncompress()`。
 
 如需更底层的解析操作，请使用 `PsbReader`：
 
@@ -443,6 +483,22 @@ result = reader.Parse()
 ```
 
 # 测试与示例
+
+## 新功能示例
+
+每个示例都是独立的窗口脚本，可直接在 IDE 运行，也可在项目根目录运行下列命令。无需命令行参数，四个新功能示例均使用不透明窗口。命中和颜色示例默认加载 `examples/chara.psb`；需要换模型时可改各自脚本中的 `MODEL_PATH`。
+
+- [模型命中](examples/pyqt5_model_area.py)：鼠标移过模型和空白处，状态栏显示屏幕全局坐标和命中结果。
+- [异步口型](examples/pyqt5_lip_sync.py)：窗口里可打开模型、选择或填写口型参数、修改闭嘴与张嘴值，再选择 PCM WAV 并点击「播放并同步」。播放需要 QtMultimedia。
+- [颜色和遮罩](examples/pyqt5_color_mask.py)：两个开关分别控制暖色乘色和左半边 Alpha 遮罩。
+- [PSB 压缩与还原](examples/psb_compression.py)：在窗口选择输入与新的输出路径，点击「压缩」或「还原」，查看处理前后文件大小。
+
+```powershell
+python examples/pyqt5_model_area.py
+python examples/pyqt5_lip_sync.py
+python examples/pyqt5_color_mask.py
+python examples/psb_compression.py
+```
 
 ## 运行自动化测试
 
@@ -457,6 +513,8 @@ python -m pip install -e ".[test]"
 ```powershell
 python -m unittest tests.pyqt5_test -v
 python -m unittest tests.effects_test -v
+python -m unittest -v tests.compression_test tests.hit_test tests.lip_sync_test tests.material_test
+python -m unittest -v tests.examples_test
 ```
 
 `tests.effects_test` 覆盖物理、指针跟随、自动眨眼及开关状态，不需要 OpenGL 上下文。两个物理积分单测不依赖示例模型，其余用例在模型缺失时跳过。
@@ -526,7 +584,7 @@ Emote-Py 实现了 E-mote 运行时功能的一个子集，它并不是官方 E-
 
 | 类别     | 已支持的功能                                        |
 |--------|-----------------------------------------------|
-| PSB 格式 | 原始 `PSB\0`、LZ4 帧、PSZ 以及 MDF 容器。               |
+| PSB 格式 | 原始 `PSB\0`、LZ4、PSZ、MDF，以及 GeMote 无损资源压缩。 |
 | 纹理格式   | RGBA8 图集、`ems` 的 RGBA 字节序以及 `win` 的 BGRA 字节序。 |
 | 层级结构   | 递归子动作（`type 3`）与带参数的 `frameList` 求值。          |
 | 关键帧    | 类型 3 的插值关键帧与类型 2 的离散关键帧。                      |
@@ -535,8 +593,8 @@ Emote-Py 实现了 E-mote 运行时功能的一个子集，它并不是官方 E-
 | 网格变形   | 使用 16 个控制点的双三次贝塞尔变形。                          |
 | 渲染顺序   | 按深度与优先级排序。                                    |
 | 动画     | 时间轴缓动、差分时间轴，以及非循环时间轴播放到末尾时自动停止。               |
-| 操作功能   | 可选的胸部、头发、配件物理，指针跟随与自动眨眼。                    |
-| 纹理渲染   | 标准 alpha 混合、线性过滤与 mipmap。                     |
+| 操作功能   | 物理、指针跟随、模型命中、自动眨眼与异步音量口型。 |
+| 纹理渲染   | 标准 alpha 混合、线性过滤、mipmap、模型乘色与视口 Alpha 遮罩。 |
 | 显示     | 高 DPI 支持与自动视口适配。                              |
 | 交互     | 模型拖放、平移与缩放。                                   |
 
@@ -546,12 +604,12 @@ Emote-Py 实现了 E-mote 运行时功能的一个子集，它并不是官方 E-
 
 | 类别   | 未支持的功能                         |
 |------|--------------------------------|
-| 唇形同步 | 自动口型同步。                          |
+| 唇形同步 | 音素识别和多口形映射。 |
 | 过渡   | `transitionControl`。           |
 | 表达式  | 选择器表达式。                        |
-| 遮罩   | 模板与裁切遮罩。                       |
+| 遮罩   | PSB 内嵌模板与逐图层遮罩。 |
 | 混合   | 非标准混合模式。                       |
-| 颜色处理 | 顶点着色、灰度效果与色调染色。                |
+| 颜色处理 | PSB 内嵌顶点着色及灰度效果。 |
 | 渲染模式 | 全景渲染。                          |
 | 网格同步 | `meshSyncChildMask` 中子节点变换的同步。 |
 | 坐标系  | XZ 坐标模式。                       |
@@ -559,7 +617,7 @@ Emote-Py 实现了 E-mote 运行时功能的一个子集，它并不是官方 E-
 
 ### 操作功能
 
-可选的 `emote.operation` 系统覆盖模型的 `bustControl`、`hairControl`、`partsControl`、`eyeControl` 元数据以及宿主提供的指针输入。物理使用与 E-mote 相同的 60 Hz 固定子步进；自动眨眼遵循 `eyeControl` 的间隔和帧数字段。风、外力、自动口型同步和 `transitionControl` 尚未实现。物理输出参数仍可以通过 `SetParameter()` 手动赋值。
+物理使用 60 Hz 子步进；自动眨眼遵循 `eyeControl`；口型由宿主提供的音频音量驱动。风、外力和 `transitionControl` 尚未实现，仍可用 `SetParameter()` 手动覆盖动画参数。
 
 对于不支持的模型功能与数据类型，程序会抛出明确的错误，而不会被静默忽略。
 

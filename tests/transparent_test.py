@@ -10,7 +10,7 @@ from PyQt5.QtGui import QKeyEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
-from examples import _qt_transparent_window, pyqt5_desktop_pet, pyqt5_translucent_background
+from examples import pyqt5_desktop_pet, pyqt5_translucent_background
 
 
 class TransparentWindowTests(unittest.TestCase):
@@ -23,15 +23,17 @@ class TransparentWindowTests(unittest.TestCase):
             (pyqt5_translucent_background, pyqt5_translucent_background.EmoteView),
             (pyqt5_desktop_pet, pyqt5_desktop_pet.DesktopPetEmote),
         ):
-            with self.subTest(view=factory.__name__), patch.object(module, "EmoteGL"):
-                with patch.object(factory, "showFullScreen"):
-                    view = factory()
+            with self.subTest(view=factory.__name__), patch.object(
+                module, "EmoteGL", return_value=SimpleNamespace(is_initialized=False)
+            ):
+                view = factory()
+                self.addCleanup(view.close)
                 windowed = QRect(30, 40, 360, 620)
                 view.setGeometry(windowed)
                 flags = view.windowFlags()
                 cover = self.app.primaryScreen().geometry()
 
-                with patch.object(_qt_transparent_window, "sys", SimpleNamespace(platform="linux")):
+                with patch.object(module, "sys", SimpleNamespace(platform="linux")):
                     QTest.keyClick(view, Qt.Key_F11)
                 self.assertEqual(view.geometry(), cover)
                 self.assertFalse(view.isFullScreen())
@@ -48,15 +50,16 @@ class TransparentWindowTests(unittest.TestCase):
                 self.assertEqual(view.geometry(), windowed)
 
     def test_windows_near_fullscreen_leaves_a_pixel_and_restores_window_bounds(self) -> None:
-        with patch.object(pyqt5_translucent_background, "EmoteGL"):
+        with patch.object(pyqt5_translucent_background, "EmoteGL", return_value=SimpleNamespace(is_initialized=False)):
             view = pyqt5_translucent_background.EmoteView()
+        self.addCleanup(view.close)
         windowed = QRect(-900, 100, 360, 620)
         cover = QRect(-1280, 0, 1280, 1024)
         view.setGeometry(windowed)
 
         screen = SimpleNamespace(geometry=lambda: cover)
         with (
-            patch.object(_qt_transparent_window, "sys", SimpleNamespace(platform="win32")),
+            patch.object(pyqt5_translucent_background, "sys", SimpleNamespace(platform="win32")),
             patch.object(view, "windowHandle", return_value=SimpleNamespace(screen=lambda: screen)),
             patch.object(view, "show") as show,
         ):
