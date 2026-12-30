@@ -9,9 +9,6 @@ _EPSILON_TICKS = 1.1920929e-7
 _MAX_SUBSTEP_TICKS = 1.1
 _PEND_BEND_POWER_STEP = 0.03125
 _PEND_BEND_TRIGGER_VALUE = 28.0
-_TAU = math.tau
-
-_Vec3 = tuple[float, float, float]
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -19,7 +16,7 @@ def _number(value: Any, default: float = 0.0) -> float:
     return default if value is None else float(value)
 
 
-def _vec3(value: Any, fallback: _Vec3 = (0.0, 0.0, 0.0)) -> _Vec3:
+def _vec3(value: Any, fallback: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> tuple[float, float, float]:
     """读取 PSB 的 x/y/z 向量字段。"""
     if not isinstance(value, dict):
         return fallback
@@ -54,7 +51,7 @@ def _output_response(value: float) -> float:
     return math.atan(1.15 * value * scale) / scale
 
 
-def _substeps(ticks: float, previous: _Vec3, anchor: _Vec3) -> Iterator[tuple[float, _Vec3]]:
+def _substeps(ticks: float, previous: tuple[float, float, float], anchor: tuple[float, float, float]) -> Iterator[tuple[float, tuple[float, float, float]]]:
     elapsed = 0.0
     while ticks - _EPSILON_TICKS > elapsed:
         step = min(ticks - elapsed, _MAX_SUBSTEP_TICKS)
@@ -68,7 +65,7 @@ def _substeps(ticks: float, previous: _Vec3, anchor: _Vec3) -> Iterator[tuple[fl
         )
 
 
-def _length3(value: _Vec3) -> float:
+def _length3(value: tuple[float, float, float]) -> float:
     """返回三维向量的长度。"""
     return math.sqrt(value[0] * value[0] + value[1] * value[1] + value[2] * value[2])
 
@@ -109,7 +106,7 @@ class _BustState:
     group_first_tick: bool = True
     controller_first_tick: bool = True
     root_delta: list[float] = field(default_factory=lambda: [0.0, 0.0])
-    last_anchor: _Vec3 | None = None
+    last_anchor: tuple[float, float, float] | None = None
 
 
 @dataclass
@@ -120,7 +117,7 @@ class _PendState:
     ofs: float
     first_tick: bool = True
     root_offset: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
-    last_anchor: _Vec3 | None = None
+    last_anchor: tuple[float, float, float] | None = None
     bend_phase: float = 0.0
     bend_power: float = 0.0
 
@@ -199,7 +196,7 @@ class PhysicsSystem:
         self._reload()
         return True
 
-    def _update(self, seconds: float, anchors: Mapping[str, _Vec3]) -> None:
+    def _update(self, seconds: float, anchors: Mapping[str, tuple[float, float, float]]) -> None:
         """按经过时间推进物理模拟并更新输出参数。
 
         :param seconds: 经过的秒数，内部按 60 Hz 的 tick 进行固定子步进
@@ -326,7 +323,7 @@ def _name(value: Any) -> str | None:
 
 def _anchor_for(
     anchors: Mapping[str, tuple[float, float, float]], label: str
-) -> _Vec3:
+) -> tuple[float, float, float]:
     """读取 baseLayer 锚点，缺失时使用与参考运行时相同的原点。"""
     if not label:
         return (0.0, 0.0, 0.0)
@@ -340,7 +337,7 @@ def _step_bust(
     state: _BustState,
     params: _BustParams,
     ticks: float,
-    anchor: _Vec3,
+    anchor: tuple[float, float, float],
 ) -> tuple[float, float] | None:
     """按固定子步进推进一条胸部弹簧规则并返回最后一步的 LR/UD 输出。"""
     if state.group_first_tick:
@@ -360,7 +357,7 @@ def _step_bust_once(
     state: _BustState,
     params: _BustParams,
     ticks: float,
-    anchor: _Vec3,
+    anchor: tuple[float, float, float],
 ) -> tuple[float, float]:
     """执行一次胸部弹簧积分并写出平滑后的输出值。"""
     if state.controller_first_tick:
@@ -391,7 +388,7 @@ def _step_pend(
     state: _PendState,
     params: _PendParams,
     ticks: float,
-    anchor: _Vec3,
+    anchor: tuple[float, float, float],
 ) -> tuple[float, float, float] | None:
     """按固定子步进推进一条摆锤规则并返回最后一步的 LR、LRM、UD 输出。"""
     if state.first_tick:
@@ -417,7 +414,7 @@ def _step_pend_once(
     state: _PendState,
     params: _PendParams,
     ticks: float,
-    anchor: _Vec3,
+    anchor: tuple[float, float, float],
 ) -> tuple[float, float, float]:
     """执行一次两段摆锤积分并应用弯曲与静默门限。"""
     root = [
@@ -496,5 +493,5 @@ def _pendulum_bend(
         state.bend_power = min(1.0, state.bend_power + _PEND_BEND_POWER_STEP * ticks)
     state.bend_phase = (
         state.bend_phase + bend_spd * state.bend_power * ticks
-    ) % _TAU
+    ) % math.tau
     return math.sin(state.bend_phase) * state.bend_power * bend_vol
