@@ -7,9 +7,12 @@ from PyQt5.QtCore import QEvent, QTimer, Qt
 from PyQt5.QtGui import QKeyEvent, QMouseEvent, QSurfaceFormat
 from PyQt5.QtWidgets import QApplication, QOpenGLWidget
 
+ROOT = Path(__file__).resolve().parent.parent
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+
 from emote import EmoteGL
 
-ROOT = Path(__file__).resolve().parent.parent
 PREFERRED_MODEL = ROOT / "Resources" / "models" / "chocola-lolita.pure.psb"
 MODEL_PATH = PREFERRED_MODEL if PREFERRED_MODEL.is_file() else ROOT / "examples" / "chara.psb"
 
@@ -97,7 +100,7 @@ class EmoteView(QOpenGLWidget):
 
 if __name__ == "__main__":
     QSurfaceFormat.setDefaultFormat(_surface_format())
-    app = QApplication(sys.argv)
+    app = QApplication([])
     window = EmoteView()
     window.resize(420, 700)
     window.show()

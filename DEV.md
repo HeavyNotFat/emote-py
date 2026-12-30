@@ -11,6 +11,8 @@ emote-py/
 │  ├─ asset/
 │  │  ├─ __init__.py
 │  │  ├─ psb.py            PSB 容器、外壳、解密与对象解析
+│  │  ├─ compression.py    明文 PSB 内部资源压缩与还原
+│  │  ├─ _sampling.py      CPU Alpha 采样
 │  │  ├─ atlas.py          RGBA8 图集、图标切片
 │  │  ├─ motion.py         Timeline、关键帧采样、局部帧映射
 │  │  ├─ geometry.py       变换、网格拓扑、贝塞尔变形链
@@ -18,24 +20,34 @@ emote-py/
 │  ├─ shader/
 │     ├─ __init__.py
 │     ├─ shaders.py        GLSL 330 core 源码
+│     ├─ material.py       乘色、Alpha 遮罩与纹理生命周期
 │     ├─ gl_api.py         GLBase：OpenGL 资源与批次绘制
 │     └─ emote_gl.py       EmoteGL：E-mote 状态与调用接口
 │  ├─ operation/
 │  │  ├─ __init__.py
 │  │  ├─ physics.py        物理：胸部弹簧与头发/配件摆锤
-│  │  ├─ sensor.py         感知：指针位置映射到视线和身体参数
+│  │  ├─ sensor/           指针跟随与模型命中（pointer.py / hit_test.py）
+│  │  ├─ lip_sync.py       异步 PCM 包络与口型推进
 │  │  └─ automation.py     自动控制：自动眨眼状态机
 ├─ examples/
 │  ├─ pyqt5_operation.py               操作示例：物理、指针跟随、自动眨眼
 │  ├─ pyqt5_translucent_background.py  透明无边框窗口示例，不启用效果
 │  ├─ pyqt5_desktop_pet.py              透明桌宠，启用三个效果
-│  └─ _qt_transparent_window.py         Qt 透明画布、全屏覆盖和拖动
+│  ├─ pyqt5_model_area.py               全局坐标命中检测
+│  ├─ pyqt5_lip_sync.py                 WAV 播放与异步口型
+│  ├─ pyqt5_color_mask.py               乘色与视口 Alpha 遮罩
+│  └─ psb_compression.py                压缩与还原窗口
 ├─ tests/
 │  ├─ pyqt5_test.py        PyQt5 适配、演示窗口、13 项测试
 │  ├─ tkinter_test.py      Tkinter OpenGL 适配与 smoke 测试
 │  ├─ asset_test.py        使用合成数据测试图集和图层求值
 │  ├─ effects_test.py      操作层的逻辑与模型集成测试
 │  ├─ view_test.py         视图变换、渲染计时和指针输入
+│  ├─ compression_test.py  PSB 资源体积与逐字节往返
+│  ├─ hit_test.py          合成网格与透明纹理命中
+│  ├─ lip_sync_test.py     PCM、更新和异步请求替换
+│  ├─ material_test.py     遮罩、命中与纹理上传状态
+│  ├─ examples_test.py     示例独立性、Qt 交互和压缩往返
 │  └─ transparent_test.py  离屏检查全屏覆盖与透明设置
 ├─ setup.py                发行包 emote-py，只打包 emote 包
 ├─ requirements.txt
@@ -55,15 +67,15 @@ emote-py/
   -> EmoteGL._build_pose_parameters（时间轴与自动效果）
   -> EmoteModel.Evaluate（DrawItem 列表）
   -> EmoteGL._rebuild_geometry（视口顶点批次）
-  -> GLBase.Draw（OpenGL 资源、纹理、VBO、绘制）
+  -> GLBase.Draw（OpenGL 资源、材质、纹理与 VBO）
 ```
 
 - `emote/asset/` 不依赖 OpenGL、Qt 或 Tk；可以脱离窗口单独使用。
 - `emote/shader/gl_api.py` 不依赖任何 UI 框架，也不依赖 `EmoteGL`。
-- `emote/operation/` 是独立的操作层，不依赖 OpenGL、Qt 或 Tk：`physics.py` 做物理积分，`sensor.py` 把指针输入映射成参数，`automation.py` 产生自动眨眼覆盖值。
+- `emote/operation/` 不依赖 OpenGL 或 Qt/Tk；物理、感知、眨眼和口型各自维护状态，由渲染层组合。CPU 命中复用视口网格与材质 Alpha，无需读取 GPU 帧缓冲。
 - `emote/shader/emote_gl.py` 是组合层：保存模型、时间轴、参数和视图状态，并调用 operation 层；OpenGL 生命周期、纹理上传、VBO 更新和批次绘制全部来自 `GLBase`。
 - `tests/` 包含核心回归和 Qt/Tk 宿主适配；宿主负责上下文、窗口和重绘调度。
-- `examples/` 中透明背景示例只演示窗口，桌宠同时演示自动效果。
+- `examples/` 中每个示例均可独立运行，不导入其他示例文件，也不解析命令行参数。透明背景示例只演示窗口，桌宠同时演示自动效果。
 - 核心模块（`emote/__init__.py`、`emote/asset/`、`emote/shader/`、`emote/operation/`、`main.py`）不得导入 PyQt/PySide，也不得出现 `QWidget`、`QApplication`、`QOpenGLWidget` 等 UI 符号。`ArchitectureTests` 会检查这一点。
 - `emote` 包内不允许出现 PyQt5/PySide 或其他 UI 框架；窗口透明、surface 格式、事件循环都属于宿主应用或 `examples/`，不能反向依赖进库。
 
@@ -101,6 +113,8 @@ $env:EMOTE_TEST_MODEL = "D:\models\chara.psb"    # 单个模型测试覆盖
 ```powershell
 python -m unittest tests.pyqt5_test -v
 python -m unittest tests.asset_test tests.effects_test tests.view_test -v
+python -m unittest -v tests.compression_test tests.hit_test tests.lip_sync_test tests.material_test
+python -m unittest -v tests.examples_test
 python -m unittest tests.transparent_test -v
 python tests\pyqt5_test.py --test
 python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
@@ -110,7 +124,7 @@ python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 - `tests.asset_test` 使用内存数据检查图集像素、子运动优先级及递归深度，不需要外部模型或 OpenGL 上下文。
 - `tests.effects_test` 覆盖物理、指针跟随、自动眨眼和开关状态，不需要 OpenGL 上下文。其中部分集成用例需要示例模型，两个物理积分单测可独立运行。
 - `tests.view_test` 用内存模型检查指针输入、变换、计时及背景 alpha。
-- `tests.transparent_test` 离屏检查无边框覆盖、窗口恢复和 alpha 配置。Windows 桌面合成需在真实桌面运行 `python -m examples.pyqt5_desktop_pet --fullscreen` 检查。
+- `tests.transparent_test` 离屏检查无边框覆盖、窗口恢复和 alpha 配置。Windows 桌面合成需在真实桌面运行 `python examples/pyqt5_desktop_pet.py` 检查。
 - `tests\pyqt5_test.py --test` 是同一套测试的脚本入口，成功退出码为 0；不带 `--test` 时启动 PyQt5 演示窗口。
 - Tkinter smoke 测试需要真实创建 Tk 窗口与 WGL 上下文，渲染约 1.5 秒后打印 `tkinter smoke OK ...` 并退出。它依赖桌面会话，不适合无显示器的纯 headless CI。
 - 测试与示例默认使用 `examples/chara.psb`；CI 上需要准备模型，并通过 `EMOTE_MODELS_DIR` 或 `EMOTE_TEST_MODEL` 指定位置。
@@ -164,6 +178,10 @@ python -m mypy --ignore-missing-imports emote
 - 时间轴元数据的键名实际是 `variableList`。`EmoteModel` 同时兼容 `parameterList`（优先 `parameterList`，缺失时用 `variableList`），修改解析时不要只认其中一种。
 - 字符串表使用名称前缀树；块通过偏移和长度数组索引；额外块是 v4 独立表。
 
+### 资源压缩
+
+`Compress()` 只接收未加密的裸 PSB。资源目录记录原始区间与压缩长度，只替换算上目录后确实缩小的资源块。`UnwrapPsb()` 识别 GeMote 扩展并校验还原结果，再交给原有读取流程。`PsbReader` 直接使用时应传入已还原的裸字节；第三方工具使用 `Uncompress()` 的输出。
+
 ### 时间轴与参数
 
 - `Timeline.tracks` 的每个元素是 `(time, value, type, easing)`。
@@ -208,13 +226,18 @@ python -m mypy --ignore-missing-imports emote
 - 物理时间由 `Advance()` 累加；即使时间轴暂停也会继续步进。首次启用或加载模型后，第一次 `Update()` 用 dt=0 完成初始状态，再消耗累计时间。
 - 当前没有外力、风场、缩放倍率和坐标系变换重映射；与模型参考对不同时先检查这些边界，不要随意改默认的 tick 单位。
 
-### sensor.py
+### sensor/
 
 - `MouseFollowSystem` 从 `variableList` 收集 `face_eye_LR/UD`、`head_LR/UD/slant`、`body_LR/UD/slant` 的 frame 范围；缺失的参数会被跳过。
 - 指针坐标由宿主通过 `SetMousePosition(x, y)` 提供；没有坐标时，跟随系统不覆写模型动画。
 - `EmoteGL.SetMousePosition(x, y)` 输入视口逻辑像素坐标；`_sync_mouse_viewport()` 统一以视口中心加平移量为原点。相对原点的偏移除以视口半宽/半高得到 `nx, ny`，再按幅度上限映射：眼睛 `12`，头部 `16`，头部斜切 `5`，身体 `6`，身体斜切 `2.5`；头部在归一化半径 `0.12..0.45`、身体在 `0.38..0.85` 之间用 smoothstep 渐进启用，最后按参数范围裁剪。不要直接使用旧的 `/3` 大振幅映射。
 - `SetPointer()` / `SetViewport()` 只更新目标；`Update(seconds)` 用指数平滑把当前值推向目标，眼睛、头部、身体的时间常数分别为 `0.09`、`0.18`、`0.32` 秒，参数稳定后自动吸附到目标；`Apply()` 写入的是平滑后的当前值。`Reset(metadata)` 清空指针和当前值，`SetEnable(True)` 会快照当前目标。不要把平滑后的值再写入 `_parameters`，否则会破坏平滑状态。
 - `SetParameter()` 的手工覆盖在自动系统之后应用，因此可以压住指针跟随、自动眨眼和物理输出。
+- `IsInModelArea()` 用宿主提供的视口全局原点换算坐标；`hit_test.py` 复用已投影三角形、图集 Alpha、图层不透明度和材质遮罩。坐标单位为逻辑像素，不使用 DPR 乘法。
+
+### lip_sync.py
+
+- WAV 读入和 RMS 分析使用 `asyncio.to_thread()`；帧循环只采样预计算包络，可用宿主播放器时钟。停止、清空或换模型使未提交的旧请求失效，口型只修改本次求值参数，不污染手工覆盖。
 
 ### automation.py
 
@@ -233,6 +256,7 @@ _compute_parameters(时间轴 + 当前手工值)
   -> 指针跟随 _apply()
   -> 自动眨眼 _apply()
   -> 物理步进后的 outputs
+  -> 口型覆盖
   -> 重新覆盖 _parameters 中的手工值
   -> EmoteModel._evaluate(parameters=最终参数)
 ```
@@ -244,9 +268,9 @@ _compute_parameters(时间轴 + 当前手工值)
 - GLSL 版本为 `#version 330 core`。顶点属性位置 0 是 `vec2` 位置，位置 1 是 `vec2` 纹理坐标。
 - uniform 名称固定：`u_size`（逻辑视口尺寸）、`u_texture`、`u_opacity`。
 - 顶点坐标单位是逻辑像素；`Resize(w, h, dpr)` 只影响实际 viewport 像素尺寸和 DPR 记录，几何投影仍按逻辑尺寸计算。
-- 图集使用直通 alpha（straight alpha），片元着色器丢弃 alpha <= 0.001 的纹素；混合为 `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`，alpha 通道为 `ONE, ONE_MINUS_SRC_ALPHA`。
+- 图集使用直通 alpha。片元先叠加图集、层透明度、RGBA 乘色及视口遮罩，再丢弃最终 alpha <= 0.001 的片元。混合为 `SRC_ALPHA, ONE_MINUS_SRC_ALPHA`，alpha 通道为 `ONE, ONE_MINUS_SRC_ALPHA`。
 - `_view_transform()` 围绕模型中心旋转、缩放，再按视口像素平移。旋转不会改变自动适配倍率；`FitView()` 重置手工视图变换。
-- `background=None` 请求透明清屏，帧缓冲采用预乘 alpha。Qt 宿主在显示前准备 RGBA 帧缓冲、无边框和透明背景；Windows 全屏覆盖的窗口比屏幕少一行逻辑像素，避免精确铺满时触发 OpenGL 全屏呈现。共用配置在 `examples/_qt_transparent_window.py`。
+- `background=None` 请求透明清屏，帧缓冲采用预乘 alpha。两个透明示例各自配置 RGBA 帧缓冲、无边框和透明背景；Windows 全屏覆盖留出底边一行逻辑像素，避免精确铺满时触发 OpenGL 全屏呈现。
 
 ## 新增功能时的落点
 
@@ -304,4 +328,4 @@ python -m pip wheel . --no-deps --no-build-isolation -w dist
 - 时间轴没有动画、参数全为 0：检查 PSB 元数据的 `variableList` / `parameterList` 兼容分支是否被破坏，以及模型是否正确加载。
 - 测试找不到模型：设置 `EMOTE_TEST_MODEL`（单个文件）或 `EMOTE_MODELS_DIR`（目录）。
 - 透明窗口只在全屏时变黑，开始菜单弹出后又透明：检查 OpenGL 窗口是否正好覆盖屏幕。示例在 Windows 上缩短底边 1 个逻辑像素；离屏测试只验证窗口几何，桌面合成需实机确认。
-- 画面与 WebEngine 有细微差异：当前实现不含外力、风场、自动口型同步、自动表情图和 `transitionControl` 等高级特性；物理、指针跟随和自动眨眼默认关闭，需要在加载模型后显式打开，默认姿态与时间轴数值可对齐的部分以测试对拍为准。
+- 口型只按 WAV 音量驱动，不涉及音素识别。模型内嵌的表情、遮罩模板、外力、风场和 `transitionControl` 仍不支持。

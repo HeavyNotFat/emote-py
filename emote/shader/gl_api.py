@@ -5,6 +5,8 @@ import ctypes
 import numpy as np
 from OpenGL import GL
 
+from .material import _Material
+
 _UNLOADED_SENTINEL = object()
 _DEFAULT_BACKGROUND = (24, 28, 38, 255)
 
@@ -44,6 +46,7 @@ class GLBase:
         self._width = 640
         self._height = 480
         self._dpr = 1.0
+        self._material = _Material()
         self._set_background(background)
 
     @property
@@ -108,6 +111,7 @@ class GLBase:
         self._size_location = GL.glGetUniformLocation(self._program, "u_size")
         self._opacity_location = GL.glGetUniformLocation(self._program, "u_opacity")
         self._sampler_location = GL.glGetUniformLocation(self._program, "u_texture")
+        self._material._initialize(self._program)
 
         # 交错布局：xy 位置、uv 纹理坐标；每个顶点 16 字节。
         self._vao = int(GL.glGenVertexArrays(1))
@@ -139,6 +143,7 @@ class GLBase:
             return
 
         self._delete_textures()
+        self._material._release()
 
         if self._vbo:
             GL.glDeleteBuffers(1, [self._vbo])
@@ -192,6 +197,7 @@ class GLBase:
         GL.glUniform2f(self._size_location, float(self._width), float(self._height))
         GL.glUniform1i(self._sampler_location, 0)
         GL.glActiveTexture(GL.GL_TEXTURE0)
+        self._material._bind(self._width, self._height)
         GL.glBindVertexArray(self._vao)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._vbo)
 
@@ -214,6 +220,7 @@ class GLBase:
         # 把绑定恢复为空，方便共享当前上下文的其他渲染器。
         GL.glBindVertexArray(0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
+        self._material._unbind()
         GL.glUseProgram(0)
 
     def Draw(self) -> None:

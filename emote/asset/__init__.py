@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .atlas import Atlas, AtlasCollection, AtlasError, Icon
+from .compression import Compress, Uncompress
 from .mesh import DrawItem, EmoteModel
 from .motion import EmoteModelError, Timeline
 from .psb import DecryptPsb, PsbDocument, PsbError, PsbHeader, PsbReader, PsbResourceRef, ReadPsb
@@ -10,6 +11,7 @@ __all__ = [
     "Atlas",
     "AtlasCollection",
     "AtlasError",
+    "Compress",
     "DecryptPsb",
     "DrawItem",
     "EmoteModel",
@@ -22,5 +24,6 @@ __all__ = [
     "PsbResourceRef",
     "ReadPsb",
     "Timeline",
+    "Uncompress",
     "UnwrapPsb",
 ]
