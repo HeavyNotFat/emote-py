@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -35,9 +37,12 @@ class _Evaluation:
     parameters: dict[str, float]
     anchors: dict[str, tuple[float, float, float]] | None
     surface_anchors: dict[str, tuple[float, float, float]] | None
-    surface_anchor_labels: set[str] | None
+    surface_anchor_labels: Set[str] | None
+    surface_paths: set[int] | None = None
     draws: list[DrawItem] = field(default_factory=list)
     priorities: list[int] = field(default_factory=list)
+    surface_points: list[np.ndarray] = field(default_factory=list)
+    surface_depth: int = 0
 
 
 @dataclass(frozen=True)
@@ -90,6 +95,7 @@ class EmoteModel:
 
         self.atlases: list[Atlas] = self._atlas_collection.atlases
         self._texcoord_cache: dict[tuple[int, str, int], np.ndarray] = {}
+        self._surface_plan: tuple[frozenset[str], set[int]] | None = None
 
         # 解析默认角色与运动；最小模型会回退到第一个条目。
         metadata = self._root.get("metadata")
@@ -245,7 +251,7 @@ class EmoteModel:
         parameters: dict[str, float] | None = None,
         anchors: dict[str, tuple[float, float, float]] | None = None,
         surface_anchors: dict[str, tuple[float, float, float]] | None = None,
-        surface_anchor_labels: set[str] | None = None,
+        surface_anchor_labels: Set[str] | None = None,
     ) -> list[DrawItem]:
         """对指定帧的图层树求值。
 
@@ -254,7 +260,7 @@ class EmoteModel:
         :param timeline_frame: 时间轴帧
         :param parameters: 手工参数覆盖
         :param anchors: 可选的输出字典；传入后会填入所访问图层的 (x, y, z) 位置
-        :param surface_anchors: 可选的输出字典；传入后会填入图层子树绘制顶点的中心，空子树回退到图层位置
+        :param surface_anchors: 可选的输出字典；记录子树绘制顶点的中心，空子树记录变形后的图层原点
         :param surface_anchor_labels: 仅收集这些标签的表面锚点；None 表示全部
         :returns: 按深度和优先级排序的绘制项
         """
@@ -274,6 +280,78 @@ class EmoteModel:
             range(len(draws)), key=lambda index: (draws[index].depth, evaluation.priorities[index])
         )
         return [draws[index] for index in order]
+
+    def SampleSurfaceAnchors(
+        self,
+        base_frame: float,
+        labels: Set[str],
+        *,
+        parameters: dict[str, float] | None = None,
+    ) -> dict[str, tuple[float, float, float]]:
+        """采样指定图层的表面锚点，不生成绘制批次。
+
+        :param base_frame: 非时间轴运动的帧
+        :param labels: 需要采样的图层标签
+        :param parameters: 已合成的姿态参数
+        :returns: 本帧出现的图层及其锚点；未出现的图层不写入
+        """
+        if not labels:
+            return {}
+        if self._surface_plan is None or self._surface_plan[0] != labels:
+            self._surface_plan = (frozenset(labels), self._surface_paths(labels))
+
+        anchors: dict[str, tuple[float, float, float]] = {}
+        self._visit_motion(
+            self.base_chara, self.base_motion, base_frame, Transform(), None,
+            _Evaluation(parameters or {}, None, anchors, labels, self._surface_plan[1]), depth=0,
+        )
+        return anchors
+
+    def _surface_paths(self, labels: Set[str]) -> set[int]:
+        # 只缓存 PSB 层级，不缓存每帧的姿态。通过所有关键帧记录子运动入口，避免
+        # 切换姿态或服饰时漏掉新出现的锚点；在反向传播时去重，递归引用也能终止。
+        parents: defaultdict[int, list[int]] = defaultdict(list)
+        required: set[int] = set()
+        layers: list[tuple[int, dict[str, Any]]] = []
+        for actor in self.objects.values():
+            motions = actor.get("motion") if isinstance(actor, dict) else None
+            if not isinstance(motions, dict):
+                continue
+            for motion in motions.values():
+                if isinstance(motion, dict):
+                    layers.extend((id(motion), layer) for layer in motion.get("layer") or []
+                                  if isinstance(layer, dict))
+        visited: set[int] = set()
+        while layers:
+            parent, layer = layers.pop()
+            index = id(layer)
+            parents[index].append(parent)
+            if index in visited:
+                continue
+            visited.add(index)
+            label = layer.get("label")
+            if isinstance(label, str) and label in labels:
+                required.add(index)
+            layers.extend((index, child) for child in layer.get("children") or [] if isinstance(child, dict))
+            if Whole(layer.get("type"), 0) != 3:
+                continue
+            for frame in layer.get("frameList") or []:
+                content = frame.get("content") if isinstance(frame, dict) else None
+                if not isinstance(content, dict):
+                    continue
+                source, name = content.get("src"), content.get("icon")
+                if isinstance(source, str) and isinstance(name, str) and source and name:
+                    motion = self._find_motion(source, name)
+                    if motion is not None:
+                        parents[id(motion)].append(index)
+
+        pending = list(required)
+        while pending:
+            for parent in parents.get(pending.pop(), ()):
+                if parent not in required:
+                    required.add(parent)
+                    pending.append(parent)
+        return required
 
     @staticmethod
     def _priority_at(motion: dict[str, Any], frame: float) -> list[int] | None:
@@ -317,7 +395,7 @@ class EmoteModel:
             raise EmoteModelError(f"child motion not found: {chara}/{name}")
 
         frame = ParameterFrame(motion, motion, evaluation.parameters, frame)
-        priority = self._priority_at(motion, frame)
+        priority = self._priority_at(motion, frame) if evaluation.surface_paths is None else None
         groups: list[tuple[int, int]] | None = None
         if priority:
             indices = range(len(priority))
@@ -352,17 +430,20 @@ class EmoteModel:
         depth: int,
     ) -> None:
         """求值一个图层，再递归处理它的子图层。"""
+        anchors_only = evaluation.surface_paths is not None
+        if evaluation.surface_paths is not None and not evaluation.surface_depth:
+            if id(layer) not in evaluation.surface_paths:
+                return
         if depth > self.max_depth:
             raise EmoteModelError(
                 f"layer nesting is too deep: {depth} > {self.max_depth}"
             )
 
-        start = len(evaluation.draws)
+        start = len(evaluation.surface_points) if anchors_only else len(evaluation.draws)
         frame = ParameterFrame(layer, scope.motion, evaluation.parameters, scope.frame)
         pair = SelectFrame(layer, frame)
-        label = layer.get("label")
-        mesh_layer: LayerMesh | None = None
-        current: Transform | None = None
+        surface_anchors = evaluation.surface_anchors
+        surface_anchor: tuple[str, Transform, LayerMesh] | None = None
 
         if pair is not None:
             inheritance = Whole(layer.get("inheritMask"), 0x7FC)
@@ -372,9 +453,9 @@ class EmoteModel:
             position, local_opacity, own_channels = LayerChannels(pair)
             current = ApplyTransform(parent, layer, inheritance, position, local_opacity, own_channels)
             layer_type = Whole(layer.get("type"), 0)
-            if evaluation.anchors is not None:
-                if isinstance(label, str) and label:
-                    evaluation.anchors[label] = (current.x, current.y, current.z)
+            label = layer.get("label")
+            if evaluation.anchors is not None and isinstance(label, str) and label:
+                evaluation.anchors[label] = (current.x, current.y, current.z)
 
             if not inheritance & 0x00400000:
                 parent = current
@@ -386,6 +467,10 @@ class EmoteModel:
                 combine=bool(layer.get("meshCombine")),
                 rigid_to_parent=inherited is not None and not (inheritance & 0x02000000),
             )
+            if (surface_anchors is not None and isinstance(label, str) and label
+                    and (evaluation.surface_anchor_labels is None or label in evaluation.surface_anchor_labels)):
+                surface_anchor = (label, current, mesh_layer)
+                evaluation.surface_depth += 1
 
             if layer_type in (0, 12):
                 self._collect_sprite(
@@ -420,38 +505,20 @@ class EmoteModel:
             if isinstance(child, dict):
                 self._visit_layer(child, scope, parent, parent_mesh, evaluation, depth + 1)
 
-        if (
-            evaluation.surface_anchors is not None
-            and isinstance(label, str)
-            and label
-            and pair is not None
-            and current is not None
-            and mesh_layer is not None
-            and (
-                evaluation.surface_anchor_labels is None
-                or label in evaluation.surface_anchor_labels
-            )
-        ):
-            items = evaluation.draws[start:]
-            if items:
-                points = np.concatenate([item.vertices[:, :2] for item in items])
-                center = points.mean(axis=0)
-                evaluation.surface_anchors[label] = (
-                    float(center[0]),
-                    float(center[1]),
-                    float(current.z),
-                )
+        if surface_anchor is not None and surface_anchors is not None:
+            label, current, mesh_layer = surface_anchor
+            evaluation.surface_depth -= 1
+            points = (evaluation.surface_points[start:] if anchors_only
+                      else [item.vertices[:, :2] for item in evaluation.draws[start:]])
+            if points:
+                x, y = np.concatenate(points).mean(axis=0)
             else:
-                sampled = DeformPoints(
+                x, y = DeformPoints(
                     np.array([[current.x, current.y]], dtype=np.float64),
                     mesh_layer,
                     (current.x, current.y),
-                )
-                evaluation.surface_anchors[label] = (
-                    float(sampled[0, 0]),
-                    float(sampled[0, 1]),
-                    float(current.z),
-                )
+                )[0]
+            surface_anchors[label] = (float(x), float(y), current.z)
 
     def _collect_sprite(
         self,
@@ -464,13 +531,18 @@ class EmoteModel:
         emit_draw: bool,
     ) -> None:
         """更新精灵图层的网格；仅可绘制的图层追加绘制项。"""
+        if transform.opacity <= 0.0:
+            return
+        emit_draw = emit_draw and (evaluation.surface_paths is None or evaluation.surface_depth > 0)
+        mesh_type = Whole(layer.get("meshTransform"), 0)
+        deform_children = mesh_type == 1 and Whole(layer.get("meshSyncChildMask"), 0) & 8
+        if not emit_draw and not deform_children:
+            return
         source, icon_name = FrameIcon(pair)
         if not source or not icon_name:
             return
 
-        patch = MeshPatch(pair)
-        mesh_type = Whole(layer.get("meshTransform"), 0)
-        flags = Whole(layer.get("meshSyncChildMask"), 0)
+        patch = MeshPatch(pair) if mesh_type == 1 else None
         atlas_index = -1
         icon: Icon | None = None
         bounds: Bounds | None = None
@@ -496,9 +568,7 @@ class EmoteModel:
         )
 
         placed_patch = patch
-        raw_effect = patch is not None and float(np.max(np.abs(patch - IDENTITY_PATCH))) > 1e-5
-
-        if patch is not None and mesh_type == 1 and flags & 8 and transform.opacity > 0:
+        if patch is not None and deform_children:
             previous_inherited = mesh_layer.inherited
 
             if mesh_layer.combine:
@@ -525,11 +595,11 @@ class EmoteModel:
                     rigid_to_parent=mesh_layer.rigid_to_parent,
                 )
 
-        if not emit_draw or icon is None or atlas_index < 0 or transform.opacity <= 0:
+        if not emit_draw or icon is None:
             return
 
         # 没有形变时一个四边形就足够。
-        bent = mesh_type == 1 and (mesh_layer.active or raw_effect)
+        bent = mesh_layer.active or (patch is not None and float(np.max(np.abs(patch - IDENTITY_PATCH))) > 1e-5)
         if bent or mesh_layer.inherited is not None:
             if self.mesh_segments is not None:
                 segments = self.mesh_segments
@@ -555,6 +625,10 @@ class EmoteModel:
             np.stack((world_x.reshape(-1), world_y.reshape(-1)), axis=-1), dtype=np.float64
         )
         points = DeformPoints(points, mesh_layer, (transform.x, transform.y))
+        if evaluation.surface_paths is not None:
+            # 仍按三角网格中的顶点重复次数计权，才能和完整求值得到同一中心。
+            evaluation.surface_points.append(points[triangle_indices])
+            return
 
         # UV 数组只取决于图集页、图标和解析出的细分数。
         atlas = self.atlases[atlas_index]

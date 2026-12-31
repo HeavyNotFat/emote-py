@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from itertools import accumulate, islice
 from typing import Any
 
 from .types import (
@@ -17,12 +18,12 @@ from .types import (
 _FALLBACK = (0.0, 0.0, 0.0)
 
 
-def Name(value: Any) -> str | None:
+def _name(value: Any) -> str | None:
     """返回非空字符串参数名，否则返回 None。"""
     return value if isinstance(value, str) and value else None
 
 
-def Number(value: Any, default: float = 0.0) -> float:
+def _number(value: Any, default: float = 0.0) -> float:
     """读取有限数值，类型错误或非有限时回退到默认值。"""
     if value is None:
         return default
@@ -33,58 +34,61 @@ def Number(value: Any, default: float = 0.0) -> float:
     return number if math.isfinite(number) else default
 
 
-def Vec3(value: Any, fallback: tuple[float, float, float] = _FALLBACK) -> tuple[float, float, float]:
+def _vec3(value: Any) -> tuple[float, float, float]:
     """读取 PSB 的 x/y/z 向量字段。"""
     if not isinstance(value, dict):
-        return fallback
-    return (
-        Number(value.get("x"), fallback[0]),
-        Number(value.get("y"), fallback[1]),
-        Number(value.get("z"), fallback[2]),
-    )
+        return _FALLBACK
+    return _number(value.get("x")), _number(value.get("y")), _number(value.get("z"))
 
 
-def Numbers(value: Any) -> list[float]:
+def _numbers(value: Any) -> list[float]:
     """读取标量或数值数组，空值返回空列表。"""
     if isinstance(value, (list, tuple)):
-        return [Number(item) for item in value]
-    if value is None:
-        return []
-    return [Number(value)]
+        return [_number(item) for item in value]
+    return [] if value is None else [_number(value)]
 
 
-def Vecs(value: Any) -> list[tuple[float, float, float]]:
+def _vectors(value: Any) -> list[tuple[float, float, float]]:
     """读取向量数组。"""
     if not isinstance(value, (list, tuple)):
         return []
-    return [Vec3(item) for item in value]
+    return [_vec3(item) for item in value]
 
 
-def Fit(values: list[float], count: int, default: float) -> tuple[float, ...]:
+def _fit(values: list[float], count: int) -> tuple[float, ...]:
     """截断或补齐逐段数值数组。"""
-    result = values[:count]
-    result.extend([default] * (count - len(result)))
-    return tuple(result)
+    del values[count:]
+    values.extend([1.0] * (count - len(values)))
+    return tuple(values)
 
 
 def BuildControls(
     metadata: dict[str, Any] | None,
+    depth: int | None = None,
 ) -> tuple[list[BustControl], list[ChainControl]]:
-    """把 PSB 元数据中的胸部、头发、配件和扩展物理规则解析成控制对象。"""
+    """从 PSB 规则建立胸部、头发和配件的运行状态。
+
+    :param metadata: 模型元数据
+    :param depth: 每条链实际创建的最大段数，None 使用全部段
+    :returns: 胸部弹簧和摆锤链的两组控制对象
+    """
     source = metadata if isinstance(metadata, dict) else {}
     bust: list[BustControl] = []
     chains: list[ChainControl] = []
 
-    for entry in source.get("bustControl") or []:
-        control = ParseBust(entry, "bust")
-        if control is not None:
-            bust.append(control)
-    for key, category in (("hairControl", "hair"), ("partsControl", "parts")):
-        for entry in source.get(key) or []:
-            control = ParseChain(entry, category)
-            if control is not None:
-                chains.append(control)
+    entries = source.get("bustControl")
+    if isinstance(entries, (list, tuple)):
+        for entry in entries:
+            if (spring := _parse_bust(entry, "bust")) is not None:
+                bust.append(spring)
+    for category in ("hair", "parts"):
+        entries = source.get(f"{category}Control")
+        if isinstance(entries, (list, tuple)):
+            for entry in entries:
+                if (chain := _parse_chain(entry, category, depth)) is not None:
+                    chains.append(chain)
 
+    # 扩展控制必须具备相同的锚点和物理字段，不能把眨眼、表情等其他规则当作链。
     known = {"bustControl", "hairControl", "partsControl"}
     for key, entries in source.items():
         if not isinstance(key, str) or key in known or not key.endswith("Control"):
@@ -95,133 +99,111 @@ def BuildControls(
         for entry in entries:
             if not isinstance(entry, dict) or not entry.get("baseLayer"):
                 continue
-            param = entry.get("param")
-            if not isinstance(param, dict):
-                continue
             if "length" in entry or "friction_x" in entry or "bend_spd" in entry:
-                control = ParseChain(entry, category)
-                if control is not None:
-                    chains.append(control)
+                if (chain := _parse_chain(entry, category, depth)) is not None:
+                    chains.append(chain)
             elif "spring" in entry:
-                control = ParseBust(entry, category)
-                if control is not None:
-                    bust.append(control)
+                if (spring := _parse_bust(entry, category)) is not None:
+                    bust.append(spring)
     return bust, chains
 
 
-def ParseBust(entry: Any, category: str) -> BustControl | None:
+def _parse_bust(entry: Any, category: str) -> BustControl | None:
     if not isinstance(entry, dict) or not bool(entry.get("enabled", 1)):
         return None
     param = entry.get("param")
     if not isinstance(param, dict):
         return None
-    ofs = Number(param.get("ofs"))
-    root = Vec3(param.get("op"))
     state = BustState(
-        list(root),
-        list(Vec3(param.get("p"))),
-        list(Vec3(param.get("pv"))),
-        ofs,
+        list(_vec3(param.get("op"))),
+        list(_vec3(param.get("p"))),
+        list(_vec3(param.get("pv"))),
+        _number(param.get("ofs")),
     )
     params = BustParams(
-        gravity=Number(entry.get("gravity")),
-        spring=Number(entry.get("spring")),
-        friction=Number(entry.get("friction")),
-        scale_x=Number(entry.get("scale_x"), 1.0),
-        scale_y=Number(entry.get("scale_y"), 1.0),
+        gravity=_number(entry.get("gravity")),
+        spring=_number(entry.get("spring")),
+        friction=_number(entry.get("friction")),
+        scale_x=_number(entry.get("scale_x"), 1.0),
+        scale_y=_number(entry.get("scale_y"), 1.0),
     )
     rule = BustRule(
         category,
         str(entry.get("baseLayer") or ""),
-        Name(entry.get("var_lr")),
-        Name(entry.get("var_ud")),
+        _name(entry.get("var_lr")),
+        _name(entry.get("var_ud")),
         params,
     )
     return BustControl(rule, state)
 
 
-def ParseChain(entry: Any, category: str) -> ChainControl | None:
+def _parse_chain(entry: Any, category: str, depth: int | None) -> ChainControl | None:
     if not isinstance(entry, dict) or not bool(entry.get("enabled", 1)):
         return None
     param = entry.get("param")
     if not isinstance(param, dict):
         return None
 
-    lengths = Numbers(entry.get("length"))
-    rest_points = Vecs(param.get("bp"))
-    positions = Vecs(param.get("p"))
-    velocities = Vecs(param.get("pv"))
-    if lengths:
-        count = len(lengths)
-    elif rest_points:
-        count = len(rest_points)
-        lengths = _Distances(rest_points, Vec3(param.get("op")))
-    elif positions:
-        count = len(positions)
-        lengths = _Distances(positions, _FALLBACK)
-    else:
-        return None
-    if count == 0:
-        return None
+    root = _vec3(param.get("op"))
+    positions = _vectors(param.get("p"))
+    lengths = _numbers(entry.get("length"))
+    if not lengths:
+        if rest_points := _vectors(param.get("bp")):
+            lengths = _distances(rest_points, root)
+        elif positions:
+            lengths = _distances(positions, _FALLBACK)
+        else:
+            return None
 
-    ofs = Number(param.get("ofs"))
-    root = Vec3(param.get("op"))
-    lengths = Fit(lengths, count, 0.0)
-    scale_x = Fit(Numbers(entry.get("scale_x")), count, 1.0)
-    scale_y = Fit(Numbers(entry.get("scale_y")), count, 1.0)
-    rest = []
-    height = 0.0
-    for length in lengths:
-        height += length
-        rest.append((root[0], root[1] + height - ofs, root[2]))
-    fittable_positions = list(positions[:count])
-    while len(fittable_positions) < count:
-        fittable_positions.append(rest[len(fittable_positions)])
-    fittable_velocities = list(velocities[:count])
-    while len(fittable_velocities) < count:
-        fittable_velocities.append(_FALLBACK)
+    # 降低深度只截断动态节点，不删除输出通道。末端通道仍使用原模型的缩放系数。
+    scale_x = _fit(_numbers(entry.get("scale_x")), len(lengths))
+    scale_y = _fit(_numbers(entry.get("scale_y")), len(lengths))
+    if depth is not None:
+        del lengths[depth:]
+    count = len(lengths)
+    ofs = _number(param.get("ofs"))
+    del positions[count:]
+    if len(positions) < count:
+        positions.extend((root[0], root[1] + height - ofs, root[2])
+                         for height in islice(accumulate(lengths), len(positions), None))
+    velocities = _vectors(param.get("pv"))[:count]
+    velocities.extend([_FALLBACK] * (count - len(velocities)))
 
     state = PendState(
-        [list(point) for point in fittable_positions],
-        [list(point) for point in fittable_velocities],
+        [list(point) for point in positions],
+        [list(point) for point in velocities],
         ofs,
         root_offset=list(root),
-        bend_phase=Number(param.get("bendR")),
-        bend_power=Number(param.get("bendS")),
+        bend_phase=_number(param.get("bendR")),
+        bend_power=_number(param.get("bendS")),
     )
     params = PendParams(
-        gravity=Number(entry.get("gravity")),
-        friction_x=Number(entry.get("friction_x")),
-        friction_y=Number(entry.get("friction_y")),
-        b_rate=Number(entry.get("b_rate")),
-        v_bound=Number(entry.get("v_bound")),
-        bend_spd=Number(entry.get("bend_spd")),
-        bend_vol=Number(entry.get("bend_vol")),
-        lengths=lengths,
+        gravity=_number(entry.get("gravity")),
+        friction_x=_number(entry.get("friction_x")),
+        friction_y=_number(entry.get("friction_y")),
+        b_rate=_number(entry.get("b_rate")),
+        v_bound=_number(entry.get("v_bound")),
+        bend_spd=_number(entry.get("bend_spd")),
+        bend_vol=_number(entry.get("bend_vol")),
+        lengths=tuple(lengths),
         scale_x=scale_x,
         scale_y=scale_y,
-        ud_eft=max(0, min(count - 1, int(Number(entry.get("ud_eft"))))),
+        ud_eft=max(0, min(count - 1, int(_number(entry.get("ud_eft"))))),
     )
     rule = ChainRule(
         category,
         str(entry.get("baseLayer") or ""),
-        Name(entry.get("var_lr")),
-        Name(entry.get("var_lrm")),
-        Name(entry.get("var_ud")),
+        _name(entry.get("var_lr")),
+        _name(entry.get("var_lrm")),
+        _name(entry.get("var_ud")),
         params,
     )
     return ChainControl(rule, state)
 
 
-def _Distances(points: list[tuple[float, float, float]], origin: tuple[float, float, float]) -> list[float]:
+def _distances(points: list[tuple[float, float, float]], origin: tuple[float, float, float]) -> list[float]:
     distances = []
-    previous = origin
     for point in points:
-        distance = math.sqrt(
-            (point[0] - previous[0]) ** 2
-            + (point[1] - previous[1]) ** 2
-            + (point[2] - previous[2]) ** 2
-        )
-        distances.append(distance)
-        previous = point
+        distances.append(math.dist(point, origin))
+        origin = point
     return distances

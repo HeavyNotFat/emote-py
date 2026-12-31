@@ -115,6 +115,22 @@ model.Draw()
 | `SetColor(color=None)`、`SetMask(image=None, *, rect=None)` | 运行时乘色与视口 Alpha 遮罩。 |
 | `LipSyncAsync(path, *, parameter=None, closed=None, opened=None, clock=None)`、`StopLipSync()` | 异步 WAV 驱动口型。 |
 
+### 物理精度与深度
+
+启用 `physics=True` 后，默认以 60 Hz 为目标更新物理，并模拟每条链的全部段。两项设置可以独立调整：
+
+```python
+model = Model("examples/chara.psb", physics=True, physics_precision=30, physics_depth=1)
+model.SetPhysicsPrecision(60)  # 恢复最高精度
+model.SetPhysicsDepth(None)    # 恢复完整链条
+```
+
+- `SetPhysicsPrecision(precision=60)`：设置锚点采样和物理输出的目标频率，可选 15 到 60 Hz 的整数。
+  降低频率会减少 CPU 取样，不限制渲染帧率，也不会重置当前摆动。积分子步仍不超过 1/60 秒。
+- `SetPhysicsDepth(depth=None)`：限制每条头发或配件链从根开始模拟的段数，接受正整数或 `None`。
+  变更时重置物理状态，不移除原有输出参数，不影响胸部弹簧或模型图层的递归深度。
+- 可用 `physics_precision` 和 `physics_depth` 读取当前设置。若设备吃紧，可先尝试 30 Hz，再按需要降低链条深度。
+
 ## 仅资源使用
 
 无需 OpenGL 即可解析 PSB 或进行 CPU 端模型求值。
@@ -141,7 +157,7 @@ python tests\pyqt5_test.py --test
 python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 ```
 
-PyQt5 演示：`python examples/pyqt5_operation.py`。物理专用演示：`python examples/physics_example.py`。
+PyQt5 演示：`python examples/pyqt5_operation.py`。物理专用演示：`python examples/pyqt5_physics_example.py`。
 `examples` 目录还包含透明窗口、桌宠、命中检测、乘色遮罩、口型同步、物理和 PSB 压缩示例。
 测试模型默认读取 `examples/chara.psb`，可使用
 `EMOTE_MODELS_DIR` 或 `EMOTE_TEST_MODEL` 覆盖。

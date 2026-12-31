@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import os
 import math
+import os
 import random
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -133,6 +134,65 @@ class MouseFollowTests(unittest.TestCase):
 
 
 class PhysicsTests(unittest.TestCase):
+    def test_lower_precision_samples_only_when_due(self) -> None:
+        system = PhysicsSystem(precision=30)
+        system.Reset({"bustControl": [{
+            "baseLayer": "body", "var_lr": "bust_LR", "spring": 0.02, "param": {},
+        }]})
+        system.SetEnable(True)
+        sample = Mock(return_value={"body": (0.0, 0.0, 0.0)})
+        system.Update(0.0, sample)
+        sample.assert_called_once_with(frozenset({"body"}))
+
+        sample.return_value = {"body": (10.0, 0.0, 0.0)}
+        system.Update(1 / 60, sample)
+        self.assertEqual(sample.call_count, 1)
+        self.assertEqual(system.outputs["bust_LR"], 0.0)
+        system.Update(1 / 60, sample)
+        self.assertEqual(sample.call_count, 2)
+        self.assertLess(system.outputs["bust_LR"], 0.0)
+
+        system.SetPrecision()
+        self.assertLess(system.outputs["bust_LR"], 0.0)
+        system.Update(1 / 60, sample)
+        self.assertEqual(sample.call_count, 3)
+
+    def test_depth_limits_chain_without_dropping_its_output_channels(self) -> None:
+        system = PhysicsSystem()
+        system.Reset({"hairControl": [{
+            "baseLayer": "head", "var_lr": "tip", "var_lrm": "middle", "var_ud": "vertical",
+            "length": [10.0, 12.0, 14.0], "scale_x": [0.75, 0.5, 0.25],
+            "gravity": 0.2, "ud_eft": 2, "param": {},
+        }]})
+        system.SetEnable(True)
+
+        def sway(depth: int | None) -> dict[str, float]:
+            system.SetDepth(depth)
+            system.Update(0.0, {"head": (0.0, 0.0, 0.0)})
+            system.Update(1 / 60, {"head": (8.0, 0.0, 0.0)})
+            return dict(system.outputs)
+
+        full = sway(None)
+        short = sway(1)
+        self.assertEqual(set(short), {"tip", "middle", "vertical"})
+        self.assertNotAlmostEqual(full["tip"], short["tip"])
+        self.assertEqual(sway(None), full)
+
+    def test_model_physics_quality_defaults_and_validation(self) -> None:
+        model = Model()
+        self.assertEqual((model.physics_precision, model.physics_depth), (60, None))
+        model = Model(physics=True, physics_precision=30, physics_depth=1)
+        self.assertEqual((model.physics_precision, model.physics_depth), (30, 1))
+        for precision in (0, 14, 61, 30.5, True):
+            with self.subTest(precision=precision), self.assertRaises(ValueError):
+                model.SetPhysicsPrecision(precision)
+        for depth in (0, -1, 1.5, True):
+            with self.subTest(depth=depth), self.assertRaises(ValueError):
+                model.SetPhysicsDepth(depth)
+        model.SetPhysicsPrecision()
+        model.SetPhysicsDepth()
+        self.assertEqual((model.physics_precision, model.physics_depth), (60, None))
+
     def test_chain_constraints_keep_both_segments_at_rest_length(self) -> None:
         params = PendParams(
             0.5, 0.1, 0.1, 0.5, 0.5, 0.0, 0.0,

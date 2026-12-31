@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parent
 
 setup(
     name="emote-py",
-    version="1.2.0",
+    version="1.5.0",
     description="A Python library for rendering E-mote models with OpenGL, featuring built-in PSB parsing and texture preprocessing.",
     long_description=(ROOT / "README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",

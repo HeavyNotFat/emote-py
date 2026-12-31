@@ -81,3 +81,39 @@ class AssetEvaluationTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(EmoteModelError, "layer nesting is too deep: 2 > 1"):
             shallow.Evaluate(0.0)
+
+    def test_fast_surface_anchors_include_dynamically_selected_subtree(self) -> None:
+        self.document.root.update(
+            metadata={"base": {"chara": "actor", "motion": "base"}},
+            object={"actor": {"motion": {
+                "base": {"layer": [
+                    {"type": 3, "frameList": [
+                        {"content": {"src": "actor", "icon": "idle"}},
+                        {"time": 2, "content": {"src": "actor", "icon": "moving", "coord": [4, 5, 3]}},
+                    ]},
+                    {"type": 1, "label": "point", "frameList": [{"content": {"coord": [2, 7]}}]},
+                ]},
+                "idle": {"layer": [{"frameList": [{"content": {"src": "sheet", "icon": "tile"}}]}]},
+                "moving": {"layer": [{
+                    "type": 1, "label": "group", "frameList": [{"content": {}}],
+                    "children": [
+                        {"frameList": [{"content": {"src": "sheet", "icon": "tile", "coord": [2, 3]}}]},
+                        {"frameList": [{"content": {"src": "sheet", "icon": "tile", "coord": [10, 9]}}]},
+                    ],
+                }]},
+            }}},
+        )
+        with patch("emote.asset.mesh.ReadPsb", return_value=self.document):
+            model = EmoteModel("model.psb")
+
+        for frame, labels in ((0, {"group", "point"}), (2, {"group", "point"}), (3, {"group"})):
+            with self.subTest(frame=frame, labels=labels):
+                full = {}
+                model.Evaluate(frame, surface_anchors=full, surface_anchor_labels=labels)
+                with patch("emote.asset.mesh.DrawItem", side_effect=AssertionError("draw item built")):
+                    self.assertEqual(model.SampleSurfaceAnchors(frame, labels), full)
+                self.assertEqual("group" in full, frame >= 2)
+                if "point" in labels:
+                    self.assertEqual(full["point"], (2.0, 7.0, 0.0))
+                if frame >= 2:
+                    self.assertEqual(full["group"], (11.0, 12.0, 3.0))

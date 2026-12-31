@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .solver import Integrate, Response, Substeps
+import math
+
+from .solver import ClampSpeed, Response, Substeps
 from .types import BustParams, BustState
 
 
@@ -13,9 +15,8 @@ def StepBust(
     """按固定子步推进一条胸部弹簧规则并返回最后一步的 LR/UD 输出。"""
     if state.group_first_tick:
         state.group_first_tick = False
-        first = StepBustOnce(state, params, 0.0, anchor)
         state.last_anchor = anchor
-        return first
+        return StepBustOnce(state, params, 0.0, anchor)
 
     result: tuple[float, float] | None = None
     for step, point in Substeps(ticks, state.last_anchor or anchor, anchor):
@@ -30,31 +31,33 @@ def StepBustOnce(
     ticks: float,
     anchor: tuple[float, float, float],
 ) -> tuple[float, float]:
-    """执行一次胸部弹簧积分并写出平滑后的输出值。"""
+    """以运动锚点为弹簧支点，执行一次半隐式欧拉积分。
+
+    :param state: 保存支点、质点位置、速度和静止垂向偏移的状态
+    :param params: 拉回支点的弹簧系数、下向重力、阻尼和输出缩放
+    :param ticks: 积分长度，单位为一个 60 Hz 步长
+    :param anchor: 当前子步中由模型姿态决定的锚点
+    :returns: 用模型参数单位表示的 LR 和 UD 值
+    """
+    root, bob, velocity = state.root, state.bob, state.vel
     if state.controller_first_tick:
-        state.root_delta = [state.root[0] - anchor[0], state.root[1] - anchor[1]]
+        # PSB 质点在控制器局部空间；记录锚点的初始偏移，不把首次挂接当作位移。
+        state.root_delta[:] = root[0] - anchor[0], root[1] - anchor[1]
         state.controller_first_tick = False
     else:
-        state.root[0] = anchor[0] + state.root_delta[0]
-        state.root[1] = anchor[1] + state.root_delta[1]
+        root[0] = anchor[0] + state.root_delta[0]
+        root[1] = anchor[1] + state.root_delta[1]
 
-    if ticks > 0:
-        force = [
-            params.spring * (state.root[0] - state.bob[0]),
-            params.spring * (state.root[1] - state.bob[1]) + params.gravity,
-            params.spring * (state.root[2] - state.bob[2]),
-        ]
-        Integrate(
-            state.bob,
-            state.vel,
-            force,
-            params.friction,
-            params.friction,
-            ticks,
-        )
+    if ticks > 0.0:
+        # 先更新速度再推进位置；阻尼用指数衰减，拆分子步时不会改变其总衰减量。
+        damping = math.exp(-max(0.0, params.friction) * ticks)
+        spring = params.spring
+        velocity[0] = (velocity[0] + spring * (root[0] - bob[0]) * ticks) * damping
+        velocity[1] = (velocity[1] + (spring * (root[1] - bob[1]) + params.gravity) * ticks) * damping
+        velocity[2] = (velocity[2] + spring * (root[2] - bob[2]) * ticks) * damping
+        ClampSpeed(velocity)
+        bob[0] += velocity[0] * ticks
+        bob[1] += velocity[1] * ticks
+        bob[2] += velocity[2] * ticks
 
-    out_x = state.root[0] - state.bob[0]
-    out_y = state.root[1] - state.bob[1]
-    lr = Response(-out_x * params.scale_x)
-    ud = Response((-out_y - state.ofs) * params.scale_y)
-    return lr, ud
+    return Response((bob[0] - root[0]) * params.scale_x), Response((bob[1] - root[1] - state.ofs) * params.scale_y)

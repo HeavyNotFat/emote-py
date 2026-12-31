@@ -5,6 +5,7 @@ import math
 from ..asset import EmoteModel, EmoteModelError
 from ..operation import BlinkSystem, MouseFollowSystem, PhysicsSystem
 from ..operation.lip_sync import LipSync
+from ..operation.physics import MAX_PHYSICS_PRECISION
 from ..shader.gl_api import DEFAULT_BACKGROUND, GLBase
 from ..shader.shaders import FRAGMENT_SHADER, VERTEX_SHADER
 
@@ -23,6 +24,8 @@ class ModelBase(GLBase):
         max_depth: int = 256,
         mouse_follow: bool = False,
         physics: bool = False,
+        physics_precision: int = MAX_PHYSICS_PRECISION,
+        physics_depth: int | None = None,
         blink: bool = False,
     ) -> None:
         super().__init__(background=background)
@@ -54,7 +57,7 @@ class ModelBase(GLBase):
         self._fit_bounds: tuple[float, float, float, float] | None = None
         self._last_evaluation = 0.0
         self._last_pose_parameters: dict[str, float] | None = None
-        self._physics = PhysicsSystem()
+        self._physics = PhysicsSystem(precision=physics_precision, depth=physics_depth)
         self._blink = BlinkSystem()
         self._mouse_follow = MouseFollowSystem()
         self._lip_sync = LipSync()

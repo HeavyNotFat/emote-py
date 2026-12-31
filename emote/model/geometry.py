@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 
-from ..asset import EmoteModel, EmoteModelError
+from ..asset import EmoteModel
 from ..asset.geometry import Transform
 from .base import ModelBase
 
@@ -37,18 +37,14 @@ class GeometryMixin(ModelBase):
         parameters = model.ComputeParameters(self._timeline_index, self._timeline_time, None)
         self._mouse_follow.Apply(parameters)
         self._blink.Apply(parameters)
-        if self._physics.enabled:
-            anchors: dict[str, tuple[float, float, float]] = {}
-            labels = self._physics.anchor_labels
-            anchor_parameters = {**parameters, **self._physics.outputs}
-            self._apply_parameter_overrides(anchor_parameters)
-            model.Evaluate(
-                0.0,
-                parameters=anchor_parameters,
-                surface_anchors=anchors,
-                surface_anchor_labels=labels,
-            )
-            self._physics.Update(self._physics_seconds, anchors)
+        if self._physics.active:
+            def sample_anchors(labels: frozenset[str]) -> dict[str, tuple[float, float, float]]:
+                # 使用上次的物理输出和手工覆盖采样锚点，避免在同一帧反复求解反馈。
+                anchor_parameters = {**parameters, **self._physics.outputs}
+                self._apply_parameter_overrides(anchor_parameters)
+                return model.SampleSurfaceAnchors(0.0, labels, parameters=anchor_parameters)
+
+            self._physics.Update(self._physics_seconds, sample_anchors)
             self._physics_seconds = 0.0
             parameters.update(self._physics.outputs)
         self._lip_sync.Apply(parameters)

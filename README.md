@@ -118,6 +118,20 @@ No parameter-name translation is performed.
 | `SetColor(color=None)`, `SetMask(image=None, *, rect=None)` | Runtime tint and viewport alpha mask. |
 | `LipSyncAsync(path, *, parameter=None, closed=None, opened=None, clock=None)`, `StopLipSync()` | Asynchronous WAV-driven mouth control. |
 
+### Physics quality
+
+With `physics=True`, the default is a 60 Hz target update rate and full chains. Both can be adjusted independently:
+
+```python
+model = Model("examples/chara.psb", physics=True, physics_precision=30, physics_depth=1)
+model.SetPhysicsPrecision(60)
+model.SetPhysicsDepth(None)
+```
+
+- `SetPhysicsPrecision(precision=60)` sets an integer target rate of 15 to 60 Hz for anchor sampling and output. It does not change the rendering rate or reset motion. Integration still uses substeps of at most 1/60 second.
+- `SetPhysicsDepth(depth=None)` caps the simulated segments per hair or accessory chain. `None` uses all authored segments. Changing the cap resets physics state but retains output channels and does not limit bust springs or layer traversal.
+- Read the current settings through `physics_precision` and `physics_depth`.
+
 ## Asset-Only Usage
 
 OpenGL is not required for PSB inspection or CPU-side evaluation.
@@ -145,7 +159,7 @@ python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 ```
 
 Run the PyQt5 demo with `python examples/pyqt5_operation.py`.
-Run the dedicated physics demo with `python examples/physics_example.py`.
+Run the dedicated physics demo with `python examples/pyqt5_physics_example.py`.
 The `examples` directory also contains transparent-window, desktop-pet, hit-testing, color/mask, lip-sync,
 physics, and PSB compression demos. Test models default to `examples/chara.psb`; set `EMOTE_MODELS_DIR` or
 `EMOTE_TEST_MODEL` to override the location.

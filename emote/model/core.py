@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from ..asset import EmoteModel, Timeline
+from ..operation.physics import MAX_PHYSICS_PRECISION
 from ..shader.gl_api import DEFAULT_BACKGROUND
 from .appearance import AppearanceMixin
 from .effects import EffectsMixin
@@ -35,6 +36,8 @@ class Model(
         timeline: int | str | None = None,
         mouse_follow: bool = False,
         physics: bool = False,
+        physics_precision: int = MAX_PHYSICS_PRECISION,
+        physics_depth: int | None = None,
         blink: bool = False,
         background: tuple[int, ...] | None = DEFAULT_BACKGROUND,
         mesh_segments: int | None = None,
@@ -46,6 +49,8 @@ class Model(
             max_depth=max_depth,
             mouse_follow=mouse_follow,
             physics=physics,
+            physics_precision=physics_precision,
+            physics_depth=physics_depth,
             blink=blink,
         )
         if path is not None:
@@ -100,6 +105,14 @@ class Model(
     @property
     def physics_enabled(self) -> bool:
         return self._physics.enabled
+
+    @property
+    def physics_precision(self) -> int:
+        return self._physics.precision
+
+    @property
+    def physics_depth(self) -> int | None:
+        return self._physics.depth
 
     @property
     def mouse_follow_enabled(self) -> bool:

@@ -110,7 +110,7 @@ class PlaybackMixin(ModelBase):
             self._sync_mouse_viewport()
             if self._mouse_follow.Update(dt):
                 changed = True
-        if self._physics.enabled:
+        if self._physics.active:
             self._physics_seconds += dt
             changed = True
         if changed:

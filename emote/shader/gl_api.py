@@ -122,7 +122,7 @@ class GLBase:
         self._sampler_location = GL.glGetUniformLocation(self._program, "u_texture")
         self._material.Initialize(self._program)
 
-        # 交错布局：xy 位置、uv 纹理坐标；每个顶点 16 字节。
+        # 四个 float32 交错存放。两个属性读同一 VBO，步长 16 字节，UV 偏移 8 字节。
         self._vao = int(GL.glGenVertexArrays(1))
         self._vbo = int(GL.glGenBuffers(1))
         GL.glBindVertexArray(self._vao)
@@ -133,7 +133,9 @@ class GLBase:
         GL.glVertexAttribPointer(1, 2, GL.GL_FLOAT, GL.GL_FALSE, 16, ctypes.c_void_p(8))
         GL.glBindVertexArray(0)
 
-        # 精灵是平面且始终面向相机；使用直通 alpha 混合。
+        # 精灵按 CPU 排序提交，关闭深度测试和背面剔除，翻转后的双面网格仍会绘制。
+        # 片元给出直通 RGB：RGB 用 SRC_ALPHA 作源系数，alpha 用 ONE，避免 alpha 平方。
+        # 这样叠加后的帧缓冲存的是预乘 RGB，可直接交给要求预乘的宿主窗口合成。
         GL.glDisable(GL.GL_DEPTH_TEST)
         GL.glDisable(GL.GL_CULL_FACE)
         GL.glEnable(GL.GL_BLEND)
@@ -180,7 +182,7 @@ class GLBase:
         if self._pose_dirty:
             self._rebuild_geometry()
 
-        # 按逻辑尺寸与 DPR 设置帧缓冲视口，然后清屏。
+        # 顶点和 u_size 始终用逻辑像素，只在这里把视口换成实际帧缓冲像素。
         GL.glViewport(
             0,
             0,
@@ -200,7 +202,7 @@ class GLBase:
         if not self.vertex_count or not self._texture_ids:
             return
 
-        # 每个批次前只需绑定一次公共程序和 uniform。
+        # 公共 uniform 每帧设置一次；每批只切换图集页和图层透明度。
         GL.glUseProgram(self._program)
         GL.glUniform2f(self._size_location, float(self._width), float(self._height))
         GL.glUniform1i(self._sampler_location, 0)
@@ -301,13 +303,14 @@ class GLBase:
             texture = int(GL.glGenTextures(1))
             GL.glBindTexture(GL.GL_TEXTURE_2D, texture)
 
-            # 三线性过滤让缩放后的精灵更平滑；边界 clamp 避免采样到相邻页。
+            # 缩小时结合相邻 mipmap，暴露到图集页边缘的坐标不回绕。
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR_MIPMAP_LINEAR)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
             GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
 
-            # PSB 行按从上到下存储；OpenGL 期望第一行在底部。
+            # 图集的 CPU 行序为从上到下。翻转上传后，网格用 1 - y / height 得到 GL 的 v；
+            # 命中检测使用未翻转的数据，需要把 v 换回 1 - v。遮罩采用自己的行序约定。
             pixels = np.ascontiguousarray(np.flipud(atlas.pixels))
             GL.glTexImage2D(
                 GL.GL_TEXTURE_2D, 0, GL.GL_RGBA8, atlas.width, atlas.height, 0,
