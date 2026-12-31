@@ -6,7 +6,7 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
-from PyQt5.QtCore import QTimer, QUrl
+from PyQt5.QtCore import QTimer, Qt, QUrl
 from PyQt5.QtGui import QSurfaceFormat
 from PyQt5.QtMultimedia import QMediaContent, QMediaPlayer
 from PyQt5.QtWidgets import (
@@ -20,7 +20,14 @@ if not __package__:
 from emote import EmoteModel, Model
 
 MODEL_PATH = Path(__file__).resolve().parent.parent / "Resources" / "nekoparamodels" / "chocola-maid-a-with-bell.pure.psb"
-_PREFERRED = ("face_mouth_open", "mouth_open")
+_PREFERRED = (
+    "face_talk",
+    "mouth_talk",
+    "face_mouth_open",
+    "mouth_open",
+    "face_mouth",
+    "face_mouth_sp",
+)
 
 
 def _parameter_ranges(model: EmoteModel) -> dict[str, tuple[float, float] | None]:
@@ -74,10 +81,16 @@ def _mouth_first(label: str) -> tuple[int, str]:
     return (2 if is_mouth else 3), folded
 
 
+def _is_mouth_label(label: str) -> bool:
+    folded = label.casefold()
+    return any(word in folded for word in ("mouth", "talk", "lip", "jaw", "嘴", "口", "唇"))
+
+
 class _LipPreview(QOpenGLWidget):
     def __init__(self) -> None:
         super().__init__()
         self.emote = Model(background=(24, 28, 38, 255))
+        self._drag_origin = None
 
     def initializeGL(self) -> None:
         context = self.context()
@@ -91,6 +104,37 @@ class _LipPreview(QOpenGLWidget):
         self.emote.Update()
         self.emote.Draw()
 
+    def wheelEvent(self, event) -> None:
+        delta = event.angleDelta().y()
+        if delta:
+            self.emote.ZoomBy(1.12 ** (delta / 120.0))
+            self.update()
+        event.accept()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._drag_origin = event.pos()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_origin is not None:
+            delta = event.pos() - self._drag_origin
+            self._drag_origin = event.pos()
+            self.emote.PanBy(delta.x(), delta.y())
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._drag_origin = None
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.emote.FitView()
+            self.update()
+        super().mouseDoubleClickEvent(event)
+
     def release_gl(self) -> None:
         if self.emote.is_initialized:
             self.makeCurrent()
@@ -103,7 +147,7 @@ class _LipPreview(QOpenGLWidget):
 class LipSyncWindow(QMainWindow):
     def __init__(self, model: Path = MODEL_PATH) -> None:
         super().__init__()
-        self.setWindowTitle("emote-py · 异步口型同步")
+        self.setWindowTitle("emote-py · 异步口型同步（滚轮缩放 · 拖动平移 · 双击复位）")
         self.resize(560, 730)
         self._preview = _LipPreview()
         self._model_path: Path | None = None
@@ -115,9 +159,7 @@ class LipSyncWindow(QMainWindow):
         self._analysis: asyncio.Task[float] | None = None
 
         self._parameter = QComboBox()
-        self._parameter.setEditable(True)
-        self._parameter.setInsertPolicy(QComboBox.NoInsert)
-        self._parameter.lineEdit().setPlaceholderText("选择或填写模型的实际参数名")
+        self._parameter.setMaxVisibleItems(12)
         self._closed = QLineEdit()
         self._opened = QLineEdit()
         self._parameter.currentTextChanged.connect(self._fill_range)
@@ -145,6 +187,10 @@ class LipSyncWindow(QMainWindow):
         self._choose = toolbar.addAction("选择 WAV…", self._choose_wav)
         self._play = toolbar.addAction("播放并同步", self._start)
         self._stop = toolbar.addAction("停止", self._stop_playback)
+        toolbar.addSeparator()
+        toolbar.addAction("放大", self._zoom_in)
+        toolbar.addAction("缩小", self._zoom_out)
+        toolbar.addAction("适应窗口", self._fit_view)
         self._timer = QTimer(self)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
@@ -179,20 +225,40 @@ class LipSyncWindow(QMainWindow):
 
     def _load_model(self, path: Path) -> None:
         try:
-            model = self._preview.emote.LoadModel(path)
+            model = self._preview.emote.LoadModelJson(path)
         except (OSError, ValueError) as exc:
             self.statusBar().showMessage(f"无法打开模型：{exc}。可使用「打开模型」重试。")
             return
         self._model_path = path
         self._ranges = _parameter_ranges(model)
-        labels = sorted(self._ranges, key=_mouth_first)
+        labels = sorted(
+            (label for label in self._ranges if _is_mouth_label(label)),
+            key=_mouth_first,
+        )
+        if not labels:
+            labels = sorted(self._ranges, key=_mouth_first)
         self._parameter.blockSignals(True)
         self._parameter.clear()
         self._parameter.addItems(labels)
-        preferred = ""
-        for label in labels:
+        for index, label in enumerate(labels):
             bounds = self._ranges[label]
-            if label.casefold() in _PREFERRED and bounds is not None and bounds[0] != bounds[1]:
+            if bounds is not None:
+                self._parameter.setItemData(
+                    index, f"范围：{bounds[0]:g} .. {bounds[1]:g}", Qt.ToolTipRole,
+                )
+        preferred = ""
+        candidates: list[object] = []
+        controls = model.metadata.get("mouthControl")
+        if isinstance(controls, (list, tuple)):
+            for entry in controls:
+                if isinstance(entry, dict) and entry.get("enabled", 1):
+                    candidates.extend((entry.get("talkLabel"), entry.get("label")))
+        candidates.extend(_PREFERRED)
+        for label in candidates:
+            if not isinstance(label, str) or label not in labels:
+                continue
+            bounds = self._ranges[label]
+            if bounds is not None and bounds[0] != bounds[1]:
                 preferred = label
                 break
         self._parameter.setCurrentIndex(self._parameter.findText(preferred) if preferred else -1)
@@ -203,6 +269,18 @@ class LipSyncWindow(QMainWindow):
         self._preview.update()
         self._update_controls()
         self._show_selected()
+
+    def _zoom_in(self) -> None:
+        self._preview.emote.ZoomBy(1.12)
+        self._preview.update()
+
+    def _zoom_out(self) -> None:
+        self._preview.emote.ZoomBy(1.0 / 1.12)
+        self._preview.update()
+
+    def _fit_view(self) -> None:
+        self._preview.emote.FitView()
+        self._preview.update()
 
     def _fill_range(self, label: str) -> None:
         bounds = self._ranges.get(label)

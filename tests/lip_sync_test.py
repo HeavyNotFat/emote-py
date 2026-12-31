@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from emote import Model
-from emote.operation.lip_sync import AnalyzeWav, LipSync
+from emote.operation.lip_sync import AnalyzeWav, LipSync, MouthControl
 
 _METADATA = {"variableList": [{
     "label": "face_mouth_open", "frameList": [{"frame": 30}, {"frame": -10}],
@@ -49,22 +49,45 @@ class LipSyncTests(unittest.IsolatedAsyncioTestCase):
                 _write_pcm(self.path, width=width)
                 self.assertEqual(await self.sync.Start(self.path, _METADATA), 0.4)
                 self.assertEqual(self._mouth(), -10.0)
-                self.assertTrue(self.sync.Update(0.15))
-                self.assertGreater(self._mouth(), -10.0)
-                self.assertLess(self._mouth(), 30.0)
                 self.assertTrue(self.sync.Update(0.1))
+                self.assertGreater(self._mouth(), -10.0)
+                self.assertTrue(self.sync.Update(0.05))
                 self.assertEqual(self._mouth(), 30.0)
-                self.assertTrue(self.sync.Update(0.151))
+                self.assertTrue(self.sync.Update(0.25))
                 self.assertFalse(self.sync.active)
                 self.assertEqual(self._mouth(), 17.0)
 
-    async def test_partial_final_window_uses_the_actual_center(self) -> None:
+    async def test_short_final_window_still_produces_a_level(self) -> None:
         _write_pcm(self.path, ((20, 0.0), (5, 0.5)))
+        envelope = AnalyzeWav(self.path)
+        self.assertEqual(envelope.levels.size, 1)
+        self.assertGreater(float(envelope.levels[0]), 0.0)
         self.assertEqual(await self.sync.Start(self.path, _METADATA), 0.025)
-        self.assertTrue(self.sync.Update(0.01625))
-        self.assertAlmostEqual(self._mouth(), 10.0)
-        self.assertTrue(self.sync.Update(0.00625))
-        self.assertAlmostEqual(self._mouth(), 30.0)
+        self.assertTrue(self.sync.Update(0.03))
+        self.assertFalse(self.sync.active)
+        self.assertEqual(self._mouth(), 17.0)
+
+    def test_default_mouth_parameter_prefers_talk_then_mouth_shape(self) -> None:
+        metadata = {"variableList": [
+            {"label": "face_mouth", "frameList": [{"frame": 0}, {"frame": 50}]},
+            {"label": "face_mouth_sp", "frameList": [{"frame": 0}, {"frame": 30}]},
+            {"label": "face_talk", "frameList": [{"frame": 0}, {"frame": 5}]},
+        ]}
+        self.assertEqual(MouthControl(metadata, None, None, None), ("face_talk", 0.0, 5.0))
+        self.assertEqual(MouthControl(metadata, "face_mouth", None, None), ("face_mouth", 0.0, 50.0))
+        self.assertEqual(MouthControl(metadata, "face_mouth_sp", None, None), ("face_mouth_sp", 0.0, 30.0))
+        metadata["variableList"] = metadata["variableList"][:2]
+        self.assertEqual(MouthControl(metadata, None, None, None), ("face_mouth", 0.0, 50.0))
+
+    def test_example_wav_produces_a_bounded_varied_envelope(self) -> None:
+        wav = Path(__file__).resolve().parent.parent / "examples" / "chocola_test.wav"
+        if not wav.is_file():
+            self.skipTest(f"missing example wav: {wav}")
+        envelope = AnalyzeWav(wav)
+        self.assertGreater(envelope.duration, 5.0)
+        self.assertGreaterEqual(float(envelope.levels.min()), 0.0)
+        self.assertLessEqual(float(envelope.levels.max()), 1.0)
+        self.assertGreater(len(set(envelope.levels.tolist())), 2)
 
     async def test_explicit_parameter_endpoints_and_player_clock(self) -> None:
         _write_pcm(self.path)

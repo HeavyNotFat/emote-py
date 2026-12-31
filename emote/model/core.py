@@ -151,7 +151,7 @@ class Model(
         return model
 
     def LoadModelJson(self, path: str | Path, *_, **__) -> EmoteModel:
-        self.LoadModel(path)
+        return self.LoadModel(path)
 
     def ClearModel(self) -> None:
         self._reset_model_state(None)

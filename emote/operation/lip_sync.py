@@ -10,10 +10,15 @@ from typing import Any
 
 import numpy as np
 
-_MOUTH_LABELS = ("face_mouth_open", "mouth_open")
-_WINDOW_SECONDS = 0.02
-_SILENCE_RMS = 0.005
-_MIN_REFERENCE_RMS = 0.03
+_TALK_LABELS = ("face_talk", "mouth_talk", "face_mouth_open", "mouth_open")
+_SHAPE_LABELS = ("face_mouth", "face_mouth_sp")
+_WINDOW_SECONDS = 1.0 / 30.0
+_MEAN_DECAY_SECONDS = 0.8
+_PEAK_DECAY_SECONDS = 0.15
+_ACTIVATION_RATIO = 0.3
+_RATIO_CURVE = 0.35
+_OVERSATURATION = 1.1
+_MIN_DYNAMIC_RANGE = 0.001
 _PCM_DTYPES = {1: "u1", 2: "<i2", 4: "<i4"}
 
 
@@ -53,7 +58,7 @@ def PcmSamples(raw: bytes, width: int) -> np.ndarray:
 
 
 def AnalyzeWav(path: str | Path) -> Envelope:
-    """分块分析短窗 RMS，只保留用于渲染的归一化包络。
+    """按 30 Hz 短窗分析 WAV，并用双 EMA 自适应包络驱动张嘴幅度。
 
     :param path: 本地整数 PCM WAV 路径
     :returns: WAV 时长、窗长和窗中心的 0..1 张嘴幅度
@@ -87,16 +92,23 @@ def AnalyzeWav(path: str | Path) -> Envelope:
     except (wave.Error, EOFError) as exc:
         raise ValueError("lip sync requires an uncompressed PCM WAV") from exc
 
-    levels = np.concatenate(chunks)
-    voiced = levels[levels > _SILENCE_RMS]
-    if voiced.size:
-        # 适应录音音量，但不把底噪放大到满幅。
-        reference = max(_MIN_REFERENCE_RMS, float(np.quantile(voiced, 0.95)))
-        levels -= _SILENCE_RMS
-        levels /= reference - _SILENCE_RMS
-        np.clip(levels, 0.0, 1.0, out=levels)
-    else:
-        levels.fill(0.0)
+    rms_values = np.concatenate(chunks)
+    mean_decay = math.exp(-_WINDOW_SECONDS / _MEAN_DECAY_SECONDS)
+    peak_decay = math.exp(-_WINDOW_SECONDS / _PEAK_DECAY_SECONDS)
+    levels = np.zeros_like(rms_values, dtype=np.float64)
+    noise = 0.0
+    peak = 0.0
+    for index, rms in enumerate(rms_values):
+        rms = float(rms)
+        noise = noise * mean_decay + rms * (1.0 - mean_decay)
+        peak = max(rms, peak * peak_decay)
+        dynamic_range = peak - noise
+        threshold = noise + _ACTIVATION_RATIO * dynamic_range
+        ratio = 0.0
+        if rms > threshold and dynamic_range > _MIN_DYNAMIC_RANGE:
+            ratio = (rms - threshold) / (peak - threshold + 1e-6)
+            ratio = min(1.0, max(0.0, ratio))
+        levels[index] = min(1.0, (ratio ** _RATIO_CURVE) * _OVERSATURATION)
     return Envelope(frame_count / rate, window_frames / rate, levels)
 
 
@@ -105,7 +117,6 @@ def MouthControl(
 ) -> tuple[str, float, float]:
     if parameter is not None and (not isinstance(parameter, str) or not parameter.strip()):
         raise ValueError("lip sync parameter must be a nonempty label")
-    labels = _MOUTH_LABELS if parameter is None else (parameter,)
     closed = None if closed is None else float(closed)
     opened = None if opened is None else float(opened)
     if any(value is not None and not math.isfinite(value) for value in (closed, opened)):
@@ -113,39 +124,79 @@ def MouthControl(
     if parameter is not None and closed is not None and opened is not None and closed != opened:
         return parameter, closed, opened
 
-    ranges: dict[str, tuple[float, float] | None] = {}
-    variables = metadata.get("variableList")
-    if isinstance(variables, (list, tuple)):
+    ranges = _variable_ranges(metadata)
+    labels = [parameter] if parameter is not None else _mouth_labels(metadata, ranges)
+    for label in labels:
+        if label not in ranges:
+            continue
+        low, high = ranges[label]
+        start = low if closed is None else closed
+        end = high if opened is None else opened
+        if start is not None and end is not None and start != end:
+            return label, start, end
+
+    names = ", ".join(labels) if labels else "face_talk, face_mouth, face_mouth_sp"
+    raise ValueError(f"no usable lip sync parameter ({names}); check its frameList and endpoints")
+
+
+def _variable_ranges(metadata: dict[str, Any]) -> dict[str, tuple[float, float]]:
+    ranges: dict[str, list[float]] = {}
+    for key in ("variableList", "parameterList"):
+        variables = metadata.get(key)
+        if not isinstance(variables, (list, tuple)):
+            continue
         for variable in variables:
-            if not isinstance(variable, dict) or variable.get("label") not in labels:
+            if not isinstance(variable, dict) or not isinstance(variable.get("label"), str):
                 continue
             label = variable["label"]
-            bounds = ranges.get(label)
+            values = ranges.setdefault(label, [])
             frames = variable.get("frameList")
-            if not isinstance(frames, (list, tuple)):
-                continue
-            for frame in frames:
-                if not isinstance(frame, dict):
-                    continue
+            if isinstance(frames, (list, tuple)):
+                for frame in frames:
+                    if not isinstance(frame, dict):
+                        continue
+                    try:
+                        value = float(frame.get("frame"))
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if math.isfinite(value):
+                        values.append(value)
+            for field in ("minValue", "maxValue"):
                 try:
-                    value = float(frame.get("frame"))
+                    value = float(variable.get(field))
                 except (TypeError, ValueError, OverflowError):
                     continue
                 if math.isfinite(value):
-                    bounds = (value, value) if bounds is None else (
-                        min(bounds[0], value), max(bounds[1], value)
-                    )
-            ranges[label] = bounds
+                    values.append(value)
+    return {
+        label: (min(values), max(values))
+        for label, values in ranges.items()
+        if values and min(values) != max(values)
+    }
 
-    for label in labels:
-        low, high = ranges.get(label) or (None, None)
-        start = low if closed is None else closed
-        end = high if opened is None else opened
-        if label in ranges and start is not None and end is not None and start != end:
-            return label, start, end
 
-    names = ", ".join(labels)
-    raise ValueError(f"no usable lip sync parameter ({names}); check its frameList and endpoints")
+def _mouth_labels(metadata: dict[str, Any], ranges: dict[str, tuple[float, float]]) -> list[str]:
+    ordered: list[str] = []
+
+    def add(label: object) -> None:
+        if isinstance(label, str) and label not in ordered and label in ranges:
+            ordered.append(label)
+
+    controls = metadata.get("mouthControl")
+    if isinstance(controls, (list, tuple)):
+        for entry in controls:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("enabled", 1):
+                add(entry.get("talkLabel"))
+                add(entry.get("label"))
+    for label in (*_TALK_LABELS, *_SHAPE_LABELS):
+        add(label)
+    for label in sorted(ranges):
+        folded = label.casefold()
+        if any(word in folded for word in ("mouth", "talk", "lip", "jaw", "嘴", "口", "唇")):
+            add(label)
+    return ordered
 
 
 @dataclass
