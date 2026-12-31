@@ -249,4 +249,4 @@ def FrameIcon(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple[str, 
     """返回选中帧对中的图集源名和图标名。"""
     first = pair[0]
     src, icon = first.get("src"), first.get("icon")
-    return (src if isinstance(src, str) else "", icon if isinstance(icon, str) else "")
+    return src if isinstance(src, str) else "", icon if isinstance(icon, str) else ""

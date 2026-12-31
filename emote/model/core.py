@@ -134,7 +134,7 @@ class Model(
             return None
         return len(self._model.atlases), len(self._batches), self.vertex_count, self._last_evaluation
 
-    def LoadModelJson(self, path: str | Path, create_renderer: bool = True) -> EmoteModel:
+    def LoadModel(self, path: str | Path):
         model = EmoteModel(
             Path(path).expanduser().resolve(),
             mesh_segments=self._mesh_segments,
@@ -149,6 +149,9 @@ class Model(
         self._pose_dirty = True
         self.RebuildGeometry()
         return model
+
+    def LoadModelJson(self, path: str | Path, *_, **__) -> EmoteModel:
+        self.LoadModel(path)
 
     def ClearModel(self) -> None:
         self._reset_model_state(None)

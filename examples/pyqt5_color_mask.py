@@ -25,7 +25,7 @@ class ColorPreview(QOpenGLWidget):
     def initializeGL(self) -> None:
         context = self.context()
         if context is not None:
-            context.aboutToBeDestroyed.connect(self._release_gl)
+            context.aboutToBeDestroyed.connect(self.release_gl)
 
     def resizeGL(self, width: int, height: int) -> None:
         self.emote.Resize(width, height, self.devicePixelRatioF())

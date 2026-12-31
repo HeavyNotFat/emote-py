@@ -19,7 +19,7 @@ if not __package__:
 
 from emote import EmoteModel, Model
 
-MODEL_PATH = Path(__file__).resolve().with_name("chara.psb")
+MODEL_PATH = Path(__file__).resolve().parent.parent / "Resources" / "nekoparamodels" / "chocola-maid-a-with-bell.pure.psb"
 _PREFERRED = ("face_mouth_open", "mouth_open")
 
 
@@ -82,7 +82,7 @@ class _LipPreview(QOpenGLWidget):
     def initializeGL(self) -> None:
         context = self.context()
         if context is not None:
-            context.aboutToBeDestroyed.connect(self._release_gl)
+            context.aboutToBeDestroyed.connect(self.release_gl)
 
     def resizeGL(self, width: int, height: int) -> None:
         self.emote.Resize(width, height, self.devicePixelRatioF())
@@ -179,7 +179,7 @@ class LipSyncWindow(QMainWindow):
 
     def _load_model(self, path: Path) -> None:
         try:
-            model = self._preview.emote.LoadModelJson(path)
+            model = self._preview.emote.LoadModel(path)
         except (OSError, ValueError) as exc:
             self.statusBar().showMessage(f"无法打开模型：{exc}。可使用「打开模型」重试。")
             return
