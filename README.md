@@ -2,6 +2,8 @@
 
 # emote-py
 
+![TITLE](./docs/title.png)
+
 A Python OpenGL library with a desktop Viewer and CPU-side asset tools.
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=fff)

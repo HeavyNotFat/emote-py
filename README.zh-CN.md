@@ -2,6 +2,8 @@
 
 # emote-py
 
+![TITLE](./docs/title.png)
+
 一个 OpenGL 渲染库，附带桌面 Viewer 和 CPU 端资源处理工具。
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=fff)
