@@ -23,7 +23,7 @@ if not __package__:
 from emote import Compress, Uncompress
 
 
-def _process(source: Path, destination: Path, *, compress: bool) -> str:
+def process(source: Path, destination: Path, *, compress: bool) -> str:
     """处理一个 PSB，并返回输出文件路径。
 
     :param source: 输入 PSB 文件路径
@@ -59,7 +59,7 @@ class _ProcessThread(QThread):
     def run(self) -> None:
         try:
             before = self._source.stat().st_size
-            output = _process(self._source, self._destination, compress=self._compress)
+            output = process(self._source, self._destination, compress=self._compress)
             after = self._destination.stat().st_size
         except Exception as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
@@ -70,7 +70,7 @@ class _ProcessThread(QThread):
 class CompressionWindow(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("GeMote PSB 压缩")
+        self.setWindowTitle("emote-py PSB 压缩")
         self.resize(560, 260)
 
         self._source: Path | None = None

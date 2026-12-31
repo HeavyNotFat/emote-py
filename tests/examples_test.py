@@ -45,12 +45,12 @@ class CompressionExampleTests(unittest.TestCase):
             original = fixture((b"\x10\x20\x30\xff" * 2048,))
             source.write_bytes(original)
 
-            self.assertEqual(psb_compression._process(source, packed, compress=True), str(packed))
-            self.assertEqual(psb_compression._process(packed, restored, compress=False), str(restored))
+            self.assertEqual(psb_compression.process(source, packed, compress=True), str(packed))
+            self.assertEqual(psb_compression.process(packed, restored, compress=False), str(restored))
             self.assertLess(packed.stat().st_size, source.stat().st_size)
             self.assertEqual(restored.read_bytes(), original)
             with self.assertRaises(FileExistsError):
-                psb_compression._process(source, restored, compress=True)
+                psb_compression.process(source, restored, compress=True)
             self.assertEqual(restored.read_bytes(), original)
 
 
@@ -70,7 +70,7 @@ class QtExampleTests(unittest.TestCase):
 
     def test_model_area_passes_global_coordinates_and_displays_status(self) -> None:
         with patch.object(pyqt5_model_area, "Model", return_value=self.emote) as renderer:
-            window = pyqt5_model_area._HitWindow(self.path)
+            window = pyqt5_model_area.HitWindow(self.path)
         self.addCleanup(window.close)
         self._check_opaque(window, renderer)
         preview = window.centralWidget()
@@ -87,7 +87,7 @@ class QtExampleTests(unittest.TestCase):
 
     def test_color_and_mask_controls_can_be_reset_independently(self) -> None:
         with patch.object(pyqt5_color_mask, "Model", return_value=self.emote) as renderer:
-            window = pyqt5_color_mask._ColorWindow(self.path)
+            window = pyqt5_color_mask.ColorWindow(self.path)
         self.addCleanup(window.close)
         self._check_opaque(window, renderer)
         tint, mask = window.findChild(QToolBar).actions()
@@ -118,31 +118,31 @@ class QtExampleTests(unittest.TestCase):
             patch.object(pyqt5_lip_sync, "QMediaPlayer", return_value=player),
             patch.object(pyqt5_lip_sync, "Model", return_value=self.emote) as renderer,
         ):
-            window = pyqt5_lip_sync._LipSyncWindow(self.path)
+            window = pyqt5_lip_sync.LipSyncWindow(self.path)
             self.addCleanup(window.close)
             self._check_opaque(window, renderer)
-            self.assertEqual(window._parameter.currentText(), "")
-            window._wav = Path("speech.wav")
-            window._start()
+            self.assertEqual(window.parameter_combo.currentText(), "")
+            window.wav_path = Path("speech.wav")
+            window.start_sync()
             self.emote.LipSyncAsync.assert_not_called()
             self.assertIn("口型参数名", window.statusBar().currentMessage())
-            window._parameter.setCurrentIndex(window._parameter.findText("jaw_open_custom"))
-            self.assertEqual((window._closed.text(), window._opened.text()), ("-4", "20"))
-            window._opened.setText("-4")
-            window._start()
+            window.parameter_combo.setCurrentIndex(window.parameter_combo.findText("jaw_open_custom"))
+            self.assertEqual((window.closed_edit.text(), window.opened_edit.text()), ("-4", "20"))
+            window.opened_edit.setText("-4")
+            window.start_sync()
             self.emote.LipSyncAsync.assert_not_called()
             self.assertIn("不同", window.statusBar().currentMessage())
-            window._opened.setText("18")
+            window.opened_edit.setText("18")
 
-            window._start()
+            window.start_sync()
             player.play.assert_not_called()
-            window._tick()
+            window.tick()
             self.emote.LipSyncAsync.assert_awaited_once()
             self.assertEqual(self.emote.LipSyncAsync.call_args.kwargs["parameter"], "jaw_open_custom")
             self.assertEqual(self.emote.LipSyncAsync.call_args.kwargs["closed"], -4)
             self.assertEqual(self.emote.LipSyncAsync.call_args.kwargs["opened"], 18)
             self.assertEqual(self.emote.LipSyncAsync.call_args.kwargs["clock"](), 0.25)
             player.play.assert_called_once_with()
-            window._stop_playback()
+            window.stop_playback()
             player.stop.assert_called_once_with()
             self.emote.StopLipSync.assert_called_once_with()

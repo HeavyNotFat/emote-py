@@ -16,7 +16,7 @@ MODEL_PATH = Path(__file__).resolve().with_name("chara.psb")
 _HINT = "在模型与空白背景之间移动鼠标，观察命中状态。"
 
 
-class _HitPreview(QOpenGLWidget):
+class HitPreview(QOpenGLWidget):
     status_changed = pyqtSignal(str)
 
     def __init__(self, model: Path) -> None:
@@ -49,7 +49,7 @@ class _HitPreview(QOpenGLWidget):
         self.status_changed.emit(_HINT)
         super().leaveEvent(event)
 
-    def _release_gl(self) -> None:
+    def release_gl(self) -> None:
         if self.emote.is_initialized:
             self.makeCurrent()
             try:
@@ -58,18 +58,18 @@ class _HitPreview(QOpenGLWidget):
                 self.doneCurrent()
 
 
-class _HitWindow(QMainWindow):
+class HitWindow(QMainWindow):
     def __init__(self, model: Path = MODEL_PATH) -> None:
         super().__init__()
-        self._preview = _HitPreview(model)
+        self._preview = HitPreview(model)
         self.setCentralWidget(self._preview)
-        self.setWindowTitle("GeMote · 全局坐标命中")
+        self.setWindowTitle("emote-py · 全局坐标命中")
         self.resize(520, 680)
         self._preview.status_changed.connect(self.statusBar().showMessage)
         self.statusBar().showMessage(_HINT)
 
     def closeEvent(self, event) -> None:
-        self._preview._release_gl()
+        self._preview.release_gl()
         super().closeEvent(event)
 
 
@@ -80,7 +80,7 @@ def _main() -> int:
     QSurfaceFormat.setDefaultFormat(fmt)
     app = QApplication([])
     try:
-        window = _HitWindow()
+        window = HitWindow()
     except (OSError, ValueError) as exc:
         QMessageBox.critical(None, "无法加载模型", str(exc))
         return 1

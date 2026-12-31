@@ -202,6 +202,10 @@ class PyQt5EmoteView(QOpenGLWidget):
     def _reposition_hint(self) -> None:
         self._hint.setGeometry(self.rect())
 
+    @property
+    def hint_visible(self) -> bool:
+        return self._hint.isVisible()
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._reposition_hint()
@@ -261,7 +265,7 @@ class PyQt5EmoteView(QOpenGLWidget):
 class DemoWindow(QMainWindow):
     def __init__(self, model_path: str | None = None, *, timeline: str | None = None):
         super().__init__()
-        self.setWindowTitle("GeMote · PyQt5 OpenGL")
+        self.setWindowTitle("emote-py · PyQt5 OpenGL")
         self.resize(940, 1000)
         self.canvas = PyQt5EmoteView(self)
         self.setCentralWidget(self.canvas)
@@ -323,7 +327,7 @@ class DemoWindow(QMainWindow):
         model = self.canvas.gl.model
         if model is None:
             return
-        self.setWindowTitle(f"GeMote · {name}")
+        self.setWindowTitle(f"emote-py · {name}")
         self.timeline_combo.blockSignals(True)
         self.timeline_combo.clear()
         self.timeline_combo.addItem("默认姿态（不选时间轴）", -1)
@@ -348,7 +352,7 @@ class DemoWindow(QMainWindow):
 
 
 def demo_main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="GeMote 的 PyQt5 OpenGL 示例")
+    parser = argparse.ArgumentParser(description="emote-py 的 PyQt5 OpenGL 示例")
     parser.add_argument("model", nargs="?", help="要加载的 .psb 文件（默认 examples/chara.psb）")
     parser.add_argument("--timeline", help="启动时选择的时间轴名称")
     parser.add_argument("--width", type=int, default=940)
@@ -595,9 +599,9 @@ class PyQt5ViewTests(unittest.TestCase):
         self.assertEqual(self.view.gl.vertex_count, 0)
         self.assertEqual(self.view.gl.draw_calls, 0)
         self.assertTrue(self.view.gl.is_initialized)
-        self.assertTrue(self.view._hint.isVisible())
+        self.assertTrue(self.view.hint_visible)
         self.view.load_model(_model_path())
-        self.assertFalse(self.view._hint.isVisible())
+        self.assertFalse(self.view.hint_visible)
 
 
 class RawOpenGLTests(unittest.TestCase):

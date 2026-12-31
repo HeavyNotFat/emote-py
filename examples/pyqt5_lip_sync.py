@@ -91,7 +91,7 @@ class _LipPreview(QOpenGLWidget):
         self.emote.Update()
         self.emote.Draw()
 
-    def _release_gl(self) -> None:
+    def release_gl(self) -> None:
         if self.emote.is_initialized:
             self.makeCurrent()
             try:
@@ -100,10 +100,10 @@ class _LipPreview(QOpenGLWidget):
                 self.doneCurrent()
 
 
-class _LipSyncWindow(QMainWindow):
+class LipSyncWindow(QMainWindow):
     def __init__(self, model: Path = MODEL_PATH) -> None:
         super().__init__()
-        self.setWindowTitle("GeMote · 异步口型同步")
+        self.setWindowTitle("emote-py · 异步口型同步")
         self.resize(560, 730)
         self._preview = _LipPreview()
         self._model_path: Path | None = None
@@ -156,6 +156,26 @@ class _LipSyncWindow(QMainWindow):
         filename, _ = QFileDialog.getOpenFileName(self, "打开模型", directory, "PSB 模型 (*.psb)")
         if filename:
             self._load_model(Path(filename))
+
+    @property
+    def parameter_combo(self) -> QComboBox:
+        return self._parameter
+
+    @property
+    def closed_edit(self) -> QLineEdit:
+        return self._closed
+
+    @property
+    def opened_edit(self) -> QLineEdit:
+        return self._opened
+
+    @property
+    def wav_path(self) -> Path | None:
+        return self._wav
+
+    @wav_path.setter
+    def wav_path(self, value: Path | None) -> None:
+        self._wav = value
 
     def _load_model(self, path: Path) -> None:
         try:
@@ -316,8 +336,17 @@ class _LipSyncWindow(QMainWindow):
             if self._running:
                 self._stop_playback()
             self._loop.close()
-        self._preview._release_gl()
+        self._preview.release_gl()
         super().closeEvent(event)
+
+    def start_sync(self) -> None:
+        self._start()
+
+    def tick(self) -> None:
+        self._tick()
+
+    def stop_playback(self) -> None:
+        self._stop_playback()
 
 
 def _main() -> int:
@@ -326,7 +355,7 @@ def _main() -> int:
     fmt.setProfile(QSurfaceFormat.CoreProfile)
     QSurfaceFormat.setDefaultFormat(fmt)
     app = QApplication([])
-    window = _LipSyncWindow()
+    window = LipSyncWindow()
     window.show()
     return app.exec_()
 

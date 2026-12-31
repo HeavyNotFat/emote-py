@@ -73,6 +73,9 @@ class TkEmoteView(OpenGLFrame):
         self.gl.Resize(max(1, self.winfo_width()), max(1, self.winfo_height()), 1.0)
         self._last_time = time.perf_counter()
 
+    def reset_clock(self) -> None:
+        self._last_time = time.perf_counter()
+
     def _mouse_down(self, event) -> None:
         if self.gl.model is not None:
             self._drag_origin = (event.x, event.y)
@@ -98,7 +101,7 @@ class TkEmoteApp:
 
     def __init__(self, root: tk.Tk, *, model_path: str | None = None, timeline: str | None = None):
         self.root = root
-        root.title("GeMote · Tkinter OpenGL")
+        root.title("emote-py · Tkinter OpenGL")
         self._initial_timeline = timeline
         toolbar = ttk.Frame(root)
         toolbar.pack(fill="x", padx=6, pady=4)
@@ -170,11 +173,11 @@ class TkEmoteApp:
                 self.view.gl.StartMotion(label, 0)
         except (EmoteModelError, OSError, ValueError) as exc:
             messagebox.showerror("时间轴错误", str(exc), parent=self.root)
-        self.view._last_time = time.perf_counter()
+        self.view.reset_clock()
 
     def _play_toggled(self) -> None:
         self.view.gl.SetPlaying(self.play_var.get())
-        self.view._last_time = time.perf_counter()
+        self.view.reset_clock()
 
     def _reset_view(self) -> None:
         self.view.gl.FitView()
@@ -187,7 +190,7 @@ class TkEmoteApp:
 
 
 def tkinter_main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="GeMote 的 Tkinter OpenGL 示例")
+    parser = argparse.ArgumentParser(description="emote-py 的 Tkinter OpenGL 示例")
     parser.add_argument("model", nargs="?", help="要加载的 .psb 文件（默认 examples/chara.psb）")
     parser.add_argument("--timeline", help="启动时选择的时间轴名称")
     parser.add_argument("--width", type=int, default=880)

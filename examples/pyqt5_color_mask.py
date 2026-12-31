@@ -15,7 +15,7 @@ from emote import Model
 MODEL_PATH = Path(__file__).resolve().with_name("chara.psb")
 
 
-class _ColorPreview(QOpenGLWidget):
+class ColorPreview(QOpenGLWidget):
     def __init__(self, model: Path) -> None:
         super().__init__()
         self.emote = Model(model, background=(24, 28, 38, 255))
@@ -34,15 +34,15 @@ class _ColorPreview(QOpenGLWidget):
         self.emote.Update()
         self.emote.Draw()
 
-    def _set_tint(self, enabled: bool) -> None:
+    def set_tint(self, enabled: bool) -> None:
         self.emote.SetColor((255, 170, 120, 210) if enabled else None)
         self.update()
 
-    def _set_mask(self, enabled: bool) -> None:
+    def set_mask(self, enabled: bool) -> None:
         self.emote.SetMask(self._alpha if enabled else None)
         self.update()
 
-    def _release_gl(self) -> None:
+    def release_gl(self) -> None:
         if self.emote.is_initialized:
             self.makeCurrent()
             try:
@@ -51,25 +51,25 @@ class _ColorPreview(QOpenGLWidget):
                 self.doneCurrent()
 
 
-class _ColorWindow(QMainWindow):
+class ColorWindow(QMainWindow):
     def __init__(self, model: Path = MODEL_PATH) -> None:
         super().__init__()
-        self._preview = _ColorPreview(model)
+        self._preview = ColorPreview(model)
         self.setCentralWidget(self._preview)
-        self.setWindowTitle("GeMote · 模型颜色与遮罩")
+        self.setWindowTitle("emote-py · 模型颜色与遮罩")
         self.resize(520, 680)
         toolbar = self.addToolBar("模型外观")
         toolbar.setMovable(False)
         tint = toolbar.addAction("暖色与半透明模型")
         tint.setCheckable(True)
-        tint.toggled.connect(self._preview._set_tint)
+        tint.toggled.connect(self._preview.set_tint)
         mask = toolbar.addAction("只显示左半边")
         mask.setCheckable(True)
-        mask.toggled.connect(self._preview._set_mask)
+        mask.toggled.connect(self._preview.set_mask)
         self.statusBar().showMessage("两个开关可单独使用或叠加。窗口背景始终不透明。")
 
     def closeEvent(self, event) -> None:
-        self._preview._release_gl()
+        self._preview.release_gl()
         super().closeEvent(event)
 
 
@@ -80,7 +80,7 @@ def _main() -> int:
     QSurfaceFormat.setDefaultFormat(fmt)
     app = QApplication([])
     try:
-        window = _ColorWindow()
+        window = ColorWindow()
     except (OSError, ValueError) as exc:
         QMessageBox.critical(None, "无法加载模型", str(exc))
         return 1
