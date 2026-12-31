@@ -21,7 +21,7 @@ emote-py/
 │  ├─ asset/
 │  │  ├─ psb.py            PSB 容器、外壳、解密与对象解析
 │  │  ├─ compression.py    明文 PSB 内部资源压缩与还原
-│  │  ├─ _sampling.py      CPU Alpha 采样
+│  │  ├─ sampling.py       CPU Alpha 采样
 │  │  ├─ atlas.py          RGBA8 图集、图标切片
 │  │  ├─ motion.py         Timeline、关键帧采样、局部帧映射
 │  │  ├─ geometry.py       变换、网格拓扑、贝塞尔变形链
@@ -31,7 +31,13 @@ emote-py/
 │  │  ├─ material.py       乘色、Alpha 遮罩与纹理生命周期
 │  │  └─ gl_api.py         GLBase：OpenGL 资源与批次绘制
 │  └─ operation/
-│     ├─ physics.py        物理：胸部弹簧与头发/配件摆锤
+│     ├─ physics/
+│     │  ├─ types.py       物理参数、状态与控制规则
+│     │  ├─ rules.py       PSB 物理元数据解析
+│     │  ├─ solver.py      固定子步、积分与响应曲线
+│     │  ├─ bust.py        胸部弹簧
+│     │  ├─ chain.py       头发/配件链条约束求解
+│     │  └─ system.py      PhysicsSystem 调度与输出
 │     ├─ sensor/           指针跟随与模型命中
 │     ├─ lip_sync.py       异步 PCM 包络与口型推进
 │     └─ automation.py     自动眨眼状态机
@@ -124,7 +130,11 @@ $env:EMOTE_TEST_MODEL = "D:\models\chara.psb"
 
 ### 操作层
 
-- 物理按 60 Hz 子步进推进，锚点为 `baseLayer` 图层当前 `(x, y, z)`。
+- 物理按固定 60 Hz 步长推进；`PhysicsSystem` 模拟所有启用的 `bustControl`、`hairControl`、
+  `partsControl`，并识别同结构的其他 `*Control` 列表。链条支持任意多于两段的节点。
+- 物理锚点取 `baseLayer` 图层子树绘制顶点的表面中心；空锚点层沿父级贝塞尔变形链采样，
+  因此头部转动和身体变形会驱动头发、胸部与配件。
+- 链条使用质量加权的迭代双向长度约束、指数阻尼和子步插值，胸部使用半隐式欧拉弹簧积分。
 - 自动眨眼读取 `eyeControl`；关闭开关会复位到 `beginFrame`。
 - 指针跟随以视口中心加平移为原点，指数平滑后写入参数；手工覆盖优先。
 - 口型在帧循环采样预计算包络，停止、清空或换模型使旧请求失效。

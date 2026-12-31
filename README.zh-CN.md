@@ -141,8 +141,9 @@ python tests\pyqt5_test.py --test
 python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 ```
 
-PyQt5 演示：`python examples/pyqt5_operation.py`。`examples` 目录还包含透明窗口、桌宠、命中检测、
-乘色遮罩、口型同步和 PSB 压缩示例。测试模型默认读取 `examples/chara.psb`，可使用
+PyQt5 演示：`python examples/pyqt5_operation.py`。物理专用演示：`python examples/physics_example.py`。
+`examples` 目录还包含透明窗口、桌宠、命中检测、乘色遮罩、口型同步、物理和 PSB 压缩示例。
+测试模型默认读取 `examples/chara.psb`，可使用
 `EMOTE_MODELS_DIR` 或 `EMOTE_TEST_MODEL` 覆盖。
 
 ## 许可证

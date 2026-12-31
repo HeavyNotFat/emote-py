@@ -34,6 +34,8 @@ class _Evaluation:
     """整次姿态求值共享的参数与输出。"""
     parameters: dict[str, float]
     anchors: dict[str, tuple[float, float, float]] | None
+    surface_anchors: dict[str, tuple[float, float, float]] | None
+    surface_anchor_labels: set[str] | None
     draws: list[DrawItem] = field(default_factory=list)
     priorities: list[int] = field(default_factory=list)
 
@@ -242,6 +244,8 @@ class EmoteModel:
         timeline_frame: float = 0.0,
         parameters: dict[str, float] | None = None,
         anchors: dict[str, tuple[float, float, float]] | None = None,
+        surface_anchors: dict[str, tuple[float, float, float]] | None = None,
+        surface_anchor_labels: set[str] | None = None,
     ) -> list[DrawItem]:
         """对指定帧的图层树求值。
 
@@ -250,10 +254,15 @@ class EmoteModel:
         :param timeline_frame: 时间轴帧
         :param parameters: 手工参数覆盖
         :param anchors: 可选的输出字典；传入后会填入所访问图层的 (x, y, z) 位置
+        :param surface_anchors: 可选的输出字典；传入后会填入图层子树绘制顶点的中心，空子树回退到图层位置
+        :param surface_anchor_labels: 仅收集这些标签的表面锚点；None 表示全部
         :returns: 按深度和优先级排序的绘制项
         """
         evaluation = _Evaluation(
-            self.ComputeParameters(timeline_index, timeline_frame, parameters), anchors
+            self.ComputeParameters(timeline_index, timeline_frame, parameters),
+            anchors,
+            surface_anchors,
+            surface_anchor_labels,
         )
 
         self._visit_motion(
@@ -351,6 +360,9 @@ class EmoteModel:
         start = len(evaluation.draws)
         frame = ParameterFrame(layer, scope.motion, evaluation.parameters, scope.frame)
         pair = SelectFrame(layer, frame)
+        label = layer.get("label")
+        mesh_layer: LayerMesh | None = None
+        current: Transform | None = None
 
         if pair is not None:
             inheritance = Whole(layer.get("inheritMask"), 0x7FC)
@@ -361,7 +373,6 @@ class EmoteModel:
             current = ApplyTransform(parent, layer, inheritance, position, local_opacity, own_channels)
             layer_type = Whole(layer.get("type"), 0)
             if evaluation.anchors is not None:
-                label = layer.get("label")
                 if isinstance(label, str) and label:
                     evaluation.anchors[label] = (current.x, current.y, current.z)
 
@@ -408,6 +419,39 @@ class EmoteModel:
         for child in layer.get("children") or []:
             if isinstance(child, dict):
                 self._visit_layer(child, scope, parent, parent_mesh, evaluation, depth + 1)
+
+        if (
+            evaluation.surface_anchors is not None
+            and isinstance(label, str)
+            and label
+            and pair is not None
+            and current is not None
+            and mesh_layer is not None
+            and (
+                evaluation.surface_anchor_labels is None
+                or label in evaluation.surface_anchor_labels
+            )
+        ):
+            items = evaluation.draws[start:]
+            if items:
+                points = np.concatenate([item.vertices[:, :2] for item in items])
+                center = points.mean(axis=0)
+                evaluation.surface_anchors[label] = (
+                    float(center[0]),
+                    float(center[1]),
+                    float(current.z),
+                )
+            else:
+                sampled = DeformPoints(
+                    np.array([[current.x, current.y]], dtype=np.float64),
+                    mesh_layer,
+                    (current.x, current.y),
+                )
+                evaluation.surface_anchors[label] = (
+                    float(sampled[0, 0]),
+                    float(sampled[0, 1]),
+                    float(current.z),
+                )
 
     def _collect_sprite(
         self,

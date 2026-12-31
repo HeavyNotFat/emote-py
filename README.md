@@ -145,8 +145,9 @@ python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 ```
 
 Run the PyQt5 demo with `python examples/pyqt5_operation.py`.
+Run the dedicated physics demo with `python examples/physics_example.py`.
 The `examples` directory also contains transparent-window, desktop-pet, hit-testing, color/mask, lip-sync,
-and PSB compression demos. Test models default to `examples/chara.psb`; set `EMOTE_MODELS_DIR` or
+physics, and PSB compression demos. Test models default to `examples/chara.psb`; set `EMOTE_MODELS_DIR` or
 `EMOTE_TEST_MODEL` to override the location.
 
 ## License

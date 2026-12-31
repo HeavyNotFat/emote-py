@@ -126,6 +126,10 @@ class Model(
         return self._physics.outputs
 
     @property
+    def physics_groups(self) -> dict[str, tuple[str, ...]]:
+        return self._physics.groups
+
+    @property
     def mouse_follow_targets(self) -> dict[str, float]:
         return self._mouse_follow.targets
 

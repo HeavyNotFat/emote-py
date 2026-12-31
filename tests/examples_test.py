@@ -12,7 +12,9 @@ from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtWidgets import QApplication, QToolBar
 
-from examples import psb_compression, pyqt5_color_mask, pyqt5_lip_sync, pyqt5_model_area
+from examples import (
+    pyqt5_physics_example, psb_compression, pyqt5_color_mask, pyqt5_lip_sync, pyqt5_model_area,
+)
 from tests.compression_test import fixture
 
 
@@ -146,3 +148,28 @@ class QtExampleTests(unittest.TestCase):
             window.stop_playback()
             player.stop.assert_called_once_with()
             self.emote.StopLipSync.assert_called_once_with()
+
+    def test_physics_example_groups_outputs_and_toggles_physics(self) -> None:
+        self.emote.timelines = [
+            SimpleNamespace(label="首横振り"),
+            SimpleNamespace(label="挨拶"),
+        ]
+        self.emote.physics_groups = {
+            "bust": ("bust_LR", "bust_UD"),
+            "hair": ("hair_LR_front",),
+        }
+        self.emote.is_playing = True
+        self.emote.physics_enabled = True
+        with patch.object(pyqt5_physics_example, "Model", return_value=self.emote) as renderer:
+            window = pyqt5_physics_example.PhysicsWindow(self.path)
+        self.addCleanup(window.close)
+        self._check_opaque(window, renderer)
+        self.assertEqual(window.timeline_combo.currentText(), "首横振り")
+        self.assertEqual(window.output_table.rowCount(), 3)
+        self.emote.StartMotion.assert_called_with("首横振り", 0)
+
+        window.physics_action.setChecked(False)
+        self.emote.SetPhysics.assert_called_with(False)
+        self.assertFalse(window.physics_action.isChecked())
+        window.start_motion("挨拶")
+        self.emote.StartMotion.assert_called_with("挨拶", 0)

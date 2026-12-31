@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import math
 import random
 import sys
 import unittest
@@ -16,7 +17,7 @@ MODEL_PATH = Path(os.environ.get("EMOTE_TEST_MODEL", MODELS_DIR / "chara.psb"))
 from emote import EmoteModel, Model
 from emote.operation.automation import BlinkSystem
 from emote.operation.physics import (
-    BustParams, BustState, PendParams, PendState, StepBust, StepPend,
+    BustParams, BustState, PendParams, PendState, PhysicsSystem, StepBust, StepPend,
 )
 from emote.operation.sensor import MouseFollowSystem
 
@@ -132,6 +133,84 @@ class MouseFollowTests(unittest.TestCase):
 
 
 class PhysicsTests(unittest.TestCase):
+    def test_chain_constraints_keep_both_segments_at_rest_length(self) -> None:
+        params = PendParams(
+            0.5, 0.1, 0.1, 0.5, 0.5, 0.0, 0.0,
+            (10.0, 10.0), (1.0, 1.0), (1.0, 1.0), 0,
+        )
+        state = PendState(
+            [[0.0, 10.0, 0.0], [0.0, 20.0, 0.0]],
+            [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+            0.0,
+            first_tick=False,
+        )
+        StepPend(state, params, 1.0, (0.0, 0.0, 0.0))
+        StepPend(state, params, 2.4, (20.0, 0.0, 0.0))
+        self.assertAlmostEqual(math.dist(state.bob[0], (20.0, 0.0, 0.0)), 10.0, delta=0.05)
+        self.assertAlmostEqual(math.dist(state.bob[1], state.bob[0]), 10.0, delta=0.05)
+
+    def test_physics_system_covers_bust_hair_and_parts(self) -> None:
+        def chain(base: str, prefix: str) -> dict:
+            return {
+                "baseLayer": base,
+                "var_lr": f"{prefix}_lr",
+                "var_lrm": f"{prefix}_lr_m",
+                "var_ud": f"{prefix}_ud",
+                "length": [10.0, 10.0],
+                "scale_x": [1.0, 1.0],
+                "scale_y": [1.0, 1.0],
+                "gravity": 0.2,
+                "friction_x": 0.1,
+                "friction_y": 0.1,
+                "b_rate": 0.01,
+                "v_bound": 1.0,
+                "bend_spd": 0.0,
+                "bend_vol": 0.0,
+                "param": {
+                    "op": {"x": 0.0, "y": 0.0, "z": 0.0},
+                    "p": [{"x": 0.0, "y": 10.0, "z": 0.0}, {"x": 0.0, "y": 20.0, "z": 0.0}],
+                    "pv": [{"x": 0.0, "y": 0.0, "z": 0.0}, {"x": 0.0, "y": 0.0, "z": 0.0}],
+                    "ofs": 0.0,
+                },
+            }
+
+        metadata = {
+            "bustControl": [{
+                "baseLayer": "bust_base",
+                "var_lr": "bust_lr",
+                "var_ud": "bust_ud",
+                "spring": 0.02,
+                "friction": 0.1,
+                "gravity": 0.3,
+                "scale_x": 1.0,
+                "scale_y": 1.0,
+                "param": {"op": {}, "p": {"y": 0.0}, "pv": {}, "ofs": 0.0},
+            }],
+            "hairControl": [chain("hair_base", "hair")],
+            "partsControl": [chain("parts_base", "parts")],
+        }
+        system = PhysicsSystem()
+        system.Reset(metadata)
+        self.assertEqual(system.groups["bust"], ("bust_lr", "bust_ud"))
+        self.assertEqual(system.groups["hair"], ("hair_lr", "hair_lr_m", "hair_ud"))
+        self.assertEqual(system.groups["parts"], ("parts_lr", "parts_lr_m", "parts_ud"))
+        self.assertTrue(system.SetEnable(True))
+
+        for index in range(90):
+            offset = index * 0.65
+            system.Update(1 / 60.0, {
+                "bust_base": (offset, -90.0, 0.0),
+                "hair_base": (offset * 2.0, -400.0, 0.0),
+                "parts_base": (offset, -90.0, 0.0),
+            })
+        for name in (
+            "bust_lr", "bust_ud",
+            "hair_lr", "hair_lr_m", "hair_ud",
+            "parts_lr", "parts_lr_m", "parts_ud",
+        ):
+            self.assertIn(name, system.outputs)
+            self.assertGreater(abs(system.outputs[name]), 0.01, name)
+
     def test_bust_spring_follows_a_moving_anchor_and_settles(self) -> None:
         params = BustParams(0.0, 0.2, 0.2, 1.0, 1.0)
         state = BustState([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 0.0)
@@ -163,6 +242,29 @@ class PhysicsTests(unittest.TestCase):
         self.assertLess(output[1], 0.0)
         self.assertIsNone(StepPend(state, params, 0.0, (30.0, 0.0, 0.0)))
         self.assertEqual(state.last_anchor, (20.0, 0.0, 0.0))
+
+    @unittest.skipUnless(MODEL_PATH.is_file(), f"missing model: {MODEL_PATH}")
+    def test_surface_anchors_follow_mesh_deformation_and_drive_hair(self) -> None:
+        asset = EmoteModel(MODEL_PATH)
+        rest: dict[str, tuple[float, float, float]] = {}
+        moved: dict[str, tuple[float, float, float]] = {}
+        asset.Evaluate(0.0, surface_anchors=rest)
+        asset.Evaluate(0.0, parameters={"head_LR": 20.0}, surface_anchors=moved)
+        self.assertIn("center_fronthair", rest)
+        self.assertGreater(abs(moved["center_fronthair"][0] - rest["center_fronthair"][0]), 1.0)
+
+        gl = Model(MODEL_PATH, physics=True)
+        gl.RebuildGeometry()
+        gl.SetParameterValue("head_LR", 20.0)
+        hair = []
+        bust = []
+        for _ in range(30):
+            gl.UpdateMotion(1 / 60.0)
+            gl.RebuildGeometry()
+            hair.append(abs(gl.physics_outputs.get("hair_LR_front", 0.0)))
+            bust.append(abs(gl.physics_outputs.get("bust_LR", 0.0)))
+        self.assertGreater(max(hair), 1.0)
+        self.assertGreater(max(bust), 0.5)
 
     @unittest.skipUnless(MODEL_PATH.is_file(), f"missing model: {MODEL_PATH}")
     def test_model_physics_switch_produces_sway_during_playback(self) -> None:
