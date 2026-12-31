@@ -65,7 +65,7 @@ class AssetEvaluationTests(unittest.TestCase):
                 },
             }}},
         )
-        with patch("emote.asset.mesh._read_psb", return_value=self.document):
+        with patch("emote.asset.mesh.ReadPsb", return_value=self.document):
             model = EmoteModel("model.psb")
             shallow = EmoteModel("model.psb", max_depth=1)
 

@@ -5,7 +5,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from ...asset._sampling import _ALPHA_CUTOFF, _sample_alpha
+from ...asset.sampling import ALPHA_CUTOFF, SampleAlpha
 from ...asset.atlas import Atlas
 
 
@@ -13,7 +13,7 @@ def _cross(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
 
 
-def _hit_test(
+def HitTest(
     x: float,
     y: float,
     vertices: np.ndarray,
@@ -32,13 +32,13 @@ def _hit_test(
     :param alpha: 该点的模型整体不透明度乘以遮罩采样值，范围为 0 至 1
     :returns: 至少一个片元通过 alpha 阈值时为 True
     """
-    if alpha <= _ALPHA_CUTOFF or not (math.isfinite(x) and math.isfinite(y)):
+    if alpha <= ALPHA_CUTOFF or not (math.isfinite(x) and math.isfinite(y)):
         return False
 
     point = np.array((x, y), dtype=np.float64)
     for atlas_index, offset, count, opacity in reversed(batches):
         opacity *= alpha
-        if opacity <= _ALPHA_CUTOFF or count < 3:
+        if opacity <= ALPHA_CUTOFF or count < 3:
             continue
 
         block = vertices[offset:offset + count - count % 3]
@@ -62,8 +62,8 @@ def _hit_test(
 
         weights = weights[inside] / totals[inside, None]
         u, v = (triangles[inside, :, 2:] * weights[..., None]).sum(axis=1).T
-        texel_alpha = _sample_alpha(atlases[atlas_index].pixels[..., 3], u, 1.0 - v)
-        if (texel_alpha * opacity > _ALPHA_CUTOFF).any():
+        texel_alpha = SampleAlpha(atlases[atlas_index].pixels[..., 3], u, 1.0 - v)
+        if (texel_alpha * opacity > ALPHA_CUTOFF).any():
             return True
 
     return False

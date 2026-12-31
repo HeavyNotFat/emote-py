@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import QApplication, QOpenGLWidget
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emote import EmoteGL
+from emote import Model
 
 MODEL_PATH = Path(__file__).resolve().with_name("chara.psb")
 
@@ -28,7 +28,7 @@ def _surface_format() -> QSurfaceFormat:
 class DesktopPetEmote(QOpenGLWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent, Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-        self.emote_model = EmoteGL(
+        self.emote_model = Model(
             MODEL_PATH, timeline="待機ループ00", mouse_follow=True, blink=True, physics=True, background=None,
         )
         self.setWindowTitle("GeMote · 桌面宠物")
@@ -88,8 +88,9 @@ class DesktopPetEmote(QOpenGLWidget):
     def paintGL(self) -> None:
         if self.emote_model.mouse_follow_enabled:
             local = self.mapFromGlobal(QCursor.pos())
-            self.emote_model.SetMousePosition(local.x(), local.y())
-        self.emote_model.Render()
+            self.emote_model.Drag(local.x(), local.y())
+        self.emote_model.Update()
+        self.emote_model.Draw()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

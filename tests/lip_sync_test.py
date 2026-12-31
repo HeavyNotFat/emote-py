@@ -8,8 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from emote import EmoteGL
-from emote.operation.lip_sync import _LipSync, _analyze_wav
+from emote import Model
+from emote.operation.lip_sync import AnalyzeWav, LipSync
 
 _METADATA = {"variableList": [{
     "label": "face_mouth_open", "frameList": [{"frame": 30}, {"frame": -10}],
@@ -36,65 +36,65 @@ class LipSyncTests(unittest.IsolatedAsyncioTestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "pcm.wav"
-        self.sync = _LipSync()
+        self.sync = LipSync()
 
     def _mouth(self, parameter: str = "face_mouth_open") -> float:
         values = {parameter: 17.0}
-        self.sync._apply(values)
+        self.sync.Apply(values)
         return values[parameter]
 
     async def test_pcm_widths_follow_energy_and_release_the_override(self) -> None:
         for width in (1, 2, 3, 4):
             with self.subTest(width=width):
                 _write_pcm(self.path, width=width)
-                self.assertEqual(await self.sync._start(self.path, _METADATA), 0.4)
+                self.assertEqual(await self.sync.Start(self.path, _METADATA), 0.4)
                 self.assertEqual(self._mouth(), -10.0)
-                self.assertTrue(self.sync._update(0.15))
+                self.assertTrue(self.sync.Update(0.15))
                 self.assertGreater(self._mouth(), -10.0)
                 self.assertLess(self._mouth(), 30.0)
-                self.assertTrue(self.sync._update(0.1))
+                self.assertTrue(self.sync.Update(0.1))
                 self.assertEqual(self._mouth(), 30.0)
-                self.assertTrue(self.sync._update(0.151))
+                self.assertTrue(self.sync.Update(0.151))
                 self.assertFalse(self.sync.active)
                 self.assertEqual(self._mouth(), 17.0)
 
     async def test_partial_final_window_uses_the_actual_center(self) -> None:
         _write_pcm(self.path, ((20, 0.0), (5, 0.5)))
-        self.assertEqual(await self.sync._start(self.path, _METADATA), 0.025)
-        self.assertTrue(self.sync._update(0.01625))
+        self.assertEqual(await self.sync.Start(self.path, _METADATA), 0.025)
+        self.assertTrue(self.sync.Update(0.01625))
         self.assertAlmostEqual(self._mouth(), 10.0)
-        self.assertTrue(self.sync._update(0.00625))
+        self.assertTrue(self.sync.Update(0.00625))
         self.assertAlmostEqual(self._mouth(), 30.0)
 
     async def test_explicit_parameter_endpoints_and_player_clock(self) -> None:
         _write_pcm(self.path)
         position = 0.0
-        duration = await self.sync._start(
+        duration = await self.sync.Start(
             self.path, {}, parameter="custom_mouth", closed=6, opened=-3, clock=lambda: position,
         )
         self.assertEqual(self._mouth("custom_mouth"), 6.0)
         position = 0.25
-        self.assertTrue(self.sync._update(0.0))
+        self.assertTrue(self.sync.Update(0.0))
         self.assertEqual(self._mouth("custom_mouth"), -3.0)
-        self.assertFalse(self.sync._update(99.0))
+        self.assertFalse(self.sync.Update(99.0))
         position = duration
-        self.assertTrue(self.sync._update(0.0))
+        self.assertTrue(self.sync.Update(0.0))
         self.assertEqual(self._mouth("custom_mouth"), 17.0)
 
     async def test_bad_metadata_and_wav_do_not_replace_existing_playback(self) -> None:
         _write_pcm(self.path)
-        await self.sync._start(self.path, _METADATA)
-        self.sync._update(0.25)
+        await self.sync.Start(self.path, _METADATA)
+        self.sync.Update(0.25)
         with self.assertRaisesRegex(ValueError, "no usable lip sync parameter"):
-            await self.sync._start(self.path, _METADATA, parameter="unknown")
+            await self.sync.Start(self.path, _METADATA, parameter="unknown")
 
         invalid = self.path.with_name("invalid.wav")
         invalid.write_bytes(self.path.read_bytes()[:-1])
         with self.assertRaisesRegex(ValueError, "truncated"):
-            await self.sync._start(invalid, _METADATA)
+            await self.sync.Start(invalid, _METADATA)
         _write_pcm(invalid, ())
         with self.assertRaisesRegex(ValueError, "no samples"):
-            await self.sync._start(invalid, _METADATA)
+            await self.sync.Start(invalid, _METADATA)
         self.assertTrue(self.sync.active)
         self.assertEqual(self._mouth(), 30.0)
 
@@ -113,13 +113,13 @@ class LipSyncTests(unittest.IsolatedAsyncioTestCase):
                 loop.call_soon_threadsafe(started.set)
                 if not release.wait(5.0):
                     raise AssertionError("PCM worker was not released")
-            return _analyze_wav(path)
+            return AnalyzeWav(path)
 
-        with patch("emote.operation.lip_sync._analyze_wav", side_effect=read):
-            old = asyncio.create_task(self.sync._start(self.path, _METADATA))
+        with patch("emote.operation.lip_sync.AnalyzeWav", side_effect=read):
+            old = asyncio.create_task(self.sync.Start(self.path, _METADATA))
             try:
                 await asyncio.wait_for(started.wait(), 5.0)
-                self.assertEqual(await self.sync._start(newest, _METADATA), 0.15)
+                self.assertEqual(await self.sync.Start(newest, _METADATA), 0.15)
             finally:
                 release.set()
                 await asyncio.gather(old, return_exceptions=True)
@@ -136,10 +136,10 @@ class LipSyncTests(unittest.IsolatedAsyncioTestCase):
             return function(path)
 
         with patch("emote.operation.lip_sync.asyncio.to_thread", new=read_later):
-            pending = asyncio.create_task(self.sync._start(self.path, _METADATA))
+            pending = asyncio.create_task(self.sync.Start(self.path, _METADATA))
             try:
                 await asyncio.wait_for(started.wait(), 5.0)
-                self.sync._reset()
+                self.sync.Reset()
             finally:
                 finish.set()
                 await asyncio.gather(pending, return_exceptions=True)
@@ -151,20 +151,20 @@ class LipSyncTests(unittest.IsolatedAsyncioTestCase):
         model = Mock(
             metadata=_METADATA, atlases=[], chara_bounds=(0.0, 0.0, 10.0, 10.0),
         )
-        model._evaluate.return_value = []
-        model._compute_parameters.side_effect = lambda *_: {"face_mouth_open": 17.0}
-        with patch("emote.shader.emote_gl.EmoteModel", return_value=model):
-            view = EmoteGL("model.psb")
+        model.Evaluate.return_value = []
+        model.ComputeParameters.side_effect = lambda *_: {"face_mouth_open": 17.0}
+        with patch("emote.model.core.EmoteModel", return_value=model):
+            view = Model("model.psb")
         view.SetSpeed(0)
         self.assertEqual(await view.LipSyncAsync(self.path), 0.4)
-        self.assertTrue(view.Advance(0.25))
-        view._rebuild_geometry()
-        self.assertEqual(model._evaluate.call_args.kwargs["parameters"]["face_mouth_open"], 30.0)
+        self.assertTrue(view.UpdateMotion(0.25))
+        view.RebuildGeometry()
+        self.assertEqual(model.Evaluate.call_args.kwargs["parameters"]["face_mouth_open"], 30.0)
 
-        view.SetParameter("face_mouth_open", 99.0)
-        view._rebuild_geometry()
-        self.assertEqual(model._evaluate.call_args.kwargs["parameters"]["face_mouth_open"], 99.0)
-        view.ClearParameter()
+        view.SetParameterValue("face_mouth_open", 99.0)
+        view.RebuildGeometry()
+        self.assertEqual(model.Evaluate.call_args.kwargs["parameters"]["face_mouth_open"], 99.0)
+        view.ResetAllParameters()
         view.StopLipSync()
-        view._rebuild_geometry()
-        self.assertEqual(model._evaluate.call_args.kwargs["parameters"]["face_mouth_open"], 17.0)
+        view.RebuildGeometry()
+        self.assertEqual(model.Evaluate.call_args.kwargs["parameters"]["face_mouth_open"], 17.0)

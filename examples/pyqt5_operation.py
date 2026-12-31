@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if not __package__:
     sys.path.insert(0, str(ROOT))
 
-from emote import EmoteGL
+from emote import Model
 
 PREFERRED_MODEL = ROOT / "Resources" / "models" / "chocola-lolita.pure.psb"
 MODEL_PATH = PREFERRED_MODEL if PREFERRED_MODEL.is_file() else ROOT / "examples" / "chara.psb"
@@ -35,11 +35,12 @@ class EmoteView(QOpenGLWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
 
-        self.emote_model = EmoteGL(MODEL_PATH, mouse_follow=True, blink=True, physics=True)
+        self.emote_model = Model(MODEL_PATH, mouse_follow=True, blink=True, physics=True)
         if self.emote_model.timelines:
             idle = "待機ループ00"
             timeline = idle if any(item.label == idle for item in self.emote_model.timelines) else 0
-            self.emote_model.PlayTimeline(timeline)
+            label = timeline if isinstance(timeline, str) else self.emote_model.timelines[timeline].label
+            self.emote_model.StartMotion(label, 0)
         self._refresh_title()
 
         self._timer = QTimer(self)
@@ -58,15 +59,16 @@ class EmoteView(QOpenGLWidget):
         self.emote_model.Resize(width, height, self.devicePixelRatioF())
 
     def paintGL(self) -> None:
-        self.emote_model.Render()
+        self.emote_model.Update()
+        self.emote_model.Draw()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         local = event.localPos()
-        self.emote_model.SetMousePosition(local.x(), local.y())
+        self.emote_model.Drag(local.x(), local.y())
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event: QEvent) -> None:
-        self.emote_model.SetMousePosition(self.width() / 2.0, self.height() / 2.0)
+        self.emote_model.Drag(self.width() / 2.0, self.height() / 2.0)
         super().leaveEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent):
@@ -82,7 +84,7 @@ class EmoteView(QOpenGLWidget):
             self._refresh_title()
             return
         if event.key() == Qt.Key_B:
-            self.emote_model.SetBlink(not self.emote_model.blink_enabled)
+            self.emote_model.SetAutoBlinkEnable(not self.emote_model.blink_enabled)
             self._refresh_title()
             return
         super().keyPressEvent(event)

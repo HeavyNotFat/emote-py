@@ -71,7 +71,7 @@ def _length3(value: tuple[float, float, float]) -> float:
 
 
 @dataclass(frozen=True)
-class _BustParams:
+class BustParams:
     """胸部弹簧的一组参数。"""
     gravity: float
     spring: float
@@ -81,7 +81,7 @@ class _BustParams:
 
 
 @dataclass(frozen=True)
-class _PendParams:
+class PendParams:
     """头发和配件两段摆锤的一组参数。"""
     gravity: float
     friction_x: float
@@ -97,7 +97,7 @@ class _PendParams:
 
 
 @dataclass
-class _BustState:
+class BustState:
     """单个胸部弹簧的当前位置、速度和首次步进标志。"""
     root: list[float]
     bob: list[float]
@@ -110,7 +110,7 @@ class _BustState:
 
 
 @dataclass
-class _PendState:
+class PendState:
     """单个两段摆锤的当前位置、速度、弯曲相位和首次步进标志。"""
     bob: list[list[float]]
     vel: list[list[float]]
@@ -128,8 +128,8 @@ class _BustControl:
     base_layer: str
     var_lr: str | None
     var_ud: str | None
-    params: _BustParams
-    state: _BustState
+    params: BustParams
+    state: BustState
 
 
 @dataclass
@@ -139,8 +139,8 @@ class _PendControl:
     var_lr: str | None
     var_lrm: str | None
     var_ud: str | None
-    params: _PendParams
-    state: _PendState
+    params: PendParams
+    state: PendState
 
 
 class PhysicsSystem:
@@ -175,7 +175,7 @@ class PhysicsSystem:
         labels.update(control.base_layer for control in self._pend if control.base_layer)
         return labels
 
-    def _reset(self, metadata: dict[str, Any] | None = None) -> None:
+    def Reset(self, metadata: dict[str, Any] | None = None) -> None:
         """重新读取模型物理配置并重置所有弹簧状态。
 
         :param metadata: PSB 的 metadata 字典；None 表示清空规则
@@ -183,7 +183,7 @@ class PhysicsSystem:
         self._metadata = metadata if isinstance(metadata, dict) else {}
         self._reload()
 
-    def _set_enabled(self, enabled: bool) -> bool:
+    def SetEnable(self, enabled: bool) -> bool:
         """设置物理系统开关；重新启用时会从模型的初始状态开始模拟。
 
         :param enabled: 是否启用物理系统
@@ -196,7 +196,7 @@ class PhysicsSystem:
         self._reload()
         return True
 
-    def _update(self, seconds: float, anchors: Mapping[str, tuple[float, float, float]]) -> None:
+    def Update(self, seconds: float, anchors: Mapping[str, tuple[float, float, float]]) -> None:
         """按经过时间推进物理模拟并更新输出参数。
 
         :param seconds: 经过的秒数，内部按 60 Hz 的 tick 进行固定子步进
@@ -212,9 +212,6 @@ class PhysicsSystem:
         if ticks > _EPSILON_TICKS:
             self._step_all(ticks, anchors)
 
-    Reset = _reset
-    SetEnable = _set_enabled
-    Update = _update
 
     def _reload(self) -> None:
         """从 metadata 重新建立所有控制规则和初始状态。"""
@@ -232,8 +229,8 @@ class PhysicsSystem:
             root = _vec3(param.get("op"))
             bob = _vec3(param.get("p"))
             vel = _vec3(param.get("pv"))
-            state = _BustState(list(root), list(bob), list(vel), _number(param.get("ofs")))
-            params = _BustParams(
+            state = BustState(list(root), list(bob), list(vel), _number(param.get("ofs")))
+            params = BustParams(
                 gravity=_number(value.get("gravity")),
                 spring=_number(value.get("spring")),
                 friction=_number(value.get("friction")),
@@ -258,7 +255,7 @@ class PhysicsSystem:
                 root = _vec3(param.get("op"))
                 rest0 = [root[0], root[1] + lengths[0], root[2]]
                 rest1 = [rest0[0], rest0[1] + lengths[1], rest0[2]]
-                pend_state = _PendState(
+                pend_state = PendState(
                     bob=_vector_list(param.get("p"), [rest0, rest1]),
                     vel=_vector_list(param.get("pv"), [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]),
                     ofs=_number(param.get("ofs")),
@@ -266,7 +263,7 @@ class PhysicsSystem:
                     bend_phase=_number(param.get("bendR")),
                     bend_power=_number(param.get("bendS")),
                 )
-                pend_params = _PendParams(
+                pend_params = PendParams(
                     gravity=_number(value.get("gravity")),
                     friction_x=_number(value.get("friction_x")),
                     friction_y=_number(value.get("friction_y")),
@@ -296,7 +293,7 @@ class PhysicsSystem:
         """对所有已启用的控制规则执行一次固定子步进。"""
         for bust_control in self._bust:
             anchor = _anchor_for(anchors, bust_control.base_layer)
-            bust_result = _step_bust(bust_control.state, bust_control.params, ticks, anchor)
+            bust_result = StepBust(bust_control.state, bust_control.params, ticks, anchor)
             if bust_result is None:
                 continue
             lr, ud = bust_result
@@ -307,7 +304,7 @@ class PhysicsSystem:
 
         for pend_control in self._pend:
             anchor = _anchor_for(anchors, pend_control.base_layer)
-            pend_result = _step_pend(pend_control.state, pend_control.params, ticks, anchor)
+            pend_result = StepPend(pend_control.state, pend_control.params, ticks, anchor)
             if pend_result is None:
                 continue
             names = (pend_control.var_lr, pend_control.var_lrm, pend_control.var_ud)
@@ -333,29 +330,29 @@ def _anchor_for(
     return float(value[0]), float(value[1]), float(value[2])
 
 
-def _step_bust(
-    state: _BustState,
-    params: _BustParams,
+def StepBust(
+    state: BustState,
+    params: BustParams,
     ticks: float,
     anchor: tuple[float, float, float],
 ) -> tuple[float, float] | None:
     """按固定子步进推进一条胸部弹簧规则并返回最后一步的 LR/UD 输出。"""
     if state.group_first_tick:
         state.group_first_tick = False
-        first_result = _step_bust_once(state, params, 0.0, anchor)
+        first_result = StepBustOnce(state, params, 0.0, anchor)
         state.last_anchor = anchor
         return first_result
 
     result: tuple[float, float] | None = None
     for step, point in _substeps(ticks, state.last_anchor or anchor, anchor):
-        result = _step_bust_once(state, params, step, point)
+        result = StepBustOnce(state, params, step, point)
     state.last_anchor = anchor
     return result
 
 
-def _step_bust_once(
-    state: _BustState,
-    params: _BustParams,
+def StepBustOnce(
+    state: BustState,
+    params: BustParams,
     ticks: float,
     anchor: tuple[float, float, float],
 ) -> tuple[float, float]:
@@ -384,9 +381,9 @@ def _step_bust_once(
     return lr, ud
 
 
-def _step_pend(
-    state: _PendState,
-    params: _PendParams,
+def StepPend(
+    state: PendState,
+    params: PendParams,
     ticks: float,
     anchor: tuple[float, float, float],
 ) -> tuple[float, float, float] | None:
@@ -398,21 +395,21 @@ def _step_pend(
             bob[2] += anchor[2]
         state.last_anchor = anchor
         state.first_tick = False
-        return _step_pend_once(state, params, 0.0, anchor)
+        return StepPendOnce(state, params, 0.0, anchor)
 
     if ticks <= _EPSILON_TICKS:
         return None
 
     result: tuple[float, float, float] | None = None
     for step, point in _substeps(ticks, state.last_anchor or anchor, anchor):
-        result = _step_pend_once(state, params, step, point)
+        result = StepPendOnce(state, params, step, point)
     state.last_anchor = anchor
     return result
 
 
-def _step_pend_once(
-    state: _PendState,
-    params: _PendParams,
+def StepPendOnce(
+    state: PendState,
+    params: PendParams,
     ticks: float,
     anchor: tuple[float, float, float],
 ) -> tuple[float, float, float]:
@@ -478,7 +475,7 @@ def _step_pend_once(
 
 
 def _pendulum_bend(
-    state: _PendState,
+    state: PendState,
     bend_spd: float,
     bend_vol: float,
     ticks: float,

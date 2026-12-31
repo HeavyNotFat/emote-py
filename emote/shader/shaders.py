@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ..asset._sampling import _ALPHA_CUTOFF
+from ..asset.sampling import ALPHA_CUTOFF
 
 # 像素空间顶点来自 CPU 适配步骤，这里将其转换到裁剪空间。
 VERTEX_SHADER = """
@@ -46,4 +46,4 @@ void main()
         discard;
     o_color = vec4(texel.rgb * u_color.rgb, alpha);
 }
-""".replace("ALPHA_CUTOFF", str(_ALPHA_CUTOFF))
+""".replace("ALPHA_CUTOFF", str(ALPHA_CUTOFF))

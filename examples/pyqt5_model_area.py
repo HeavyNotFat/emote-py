@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import QApplication, QMainWindow, QMessageBox, QOpenGLWidge
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emote import EmoteGL
+from emote import Model
 
 MODEL_PATH = Path(__file__).resolve().with_name("chara.psb")
 _HINT = "在模型与空白背景之间移动鼠标，观察命中状态。"
@@ -21,7 +21,7 @@ class _HitPreview(QOpenGLWidget):
 
     def __init__(self, model: Path) -> None:
         super().__init__()
-        self.emote = EmoteGL(model, background=(24, 28, 38, 255))
+        self.emote = Model(model, background=(24, 28, 38, 255))
         self.setMouseTracking(True)
 
     def initializeGL(self) -> None:
@@ -33,7 +33,8 @@ class _HitPreview(QOpenGLWidget):
         self.emote.Resize(width, height, self.devicePixelRatioF())
 
     def paintGL(self) -> None:
-        self.emote.Render()
+        self.emote.Update()
+        self.emote.Draw()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         origin = self.mapToGlobal(QPoint(0, 0))

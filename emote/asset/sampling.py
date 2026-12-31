@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import numpy as np
 
-_ALPHA_CUTOFF = 0.001
+ALPHA_CUTOFF = 0.001
 
 
-def _sample_alpha(
+def SampleAlpha(
     alpha: np.ndarray, u: float | np.ndarray, v: float | np.ndarray
 ) -> float | np.ndarray:
-    """用 GL_LINEAR/CLAMP_TO_EDGE 的规则读取归一化 alpha，首行为 v=0。"""
+    """按 GL_LINEAR/CLAMP_TO_EDGE 的规则读取归一化 alpha，首行为 v=0。"""
     height, width = alpha.shape
     x = np.clip(np.asarray(u) * width - 0.5, 0, width - 1)
     y = np.clip(np.asarray(v) * height - 0.5, 0, height - 1)

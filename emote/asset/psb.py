@@ -10,6 +10,7 @@ from typing import Any
 
 class PsbError(ValueError):
     """PSB 数据流或文件头无效时抛出。"""
+    pass
 
 
 class PsbResourceRef:
@@ -90,7 +91,7 @@ class PsbDocument:
     type: str | None
 
 
-def _expected_header_length(version: int) -> int:
+def ExpectedHeaderLength(version: int) -> int:
     """返回指定 PSB 版本的固定文件头长度。
 
     :param version: PSB 版本
@@ -115,22 +116,22 @@ def _header_checksum(data: bytes | bytearray, version: int) -> int:
     return checksum & 0xFFFFFFFF
 
 
-class _StreamCipher:
+class StreamCipher:
     """PSB 加密使用的 XorShift128 流密码。"""
-    _KEY1 = 123456789
-    _KEY2 = 362436069
-    _KEY3 = 521288629
-    _MASK = 0xFFFFFFFF
+    KEY1 = 123456789
+    KEY2 = 362436069
+    KEY3 = 521288629
+    MASK = 0xFFFFFFFF
 
     def __init__(self, key: int) -> None:
         """用 32 位密钥初始化 XorShift128 流密码。
 
         :param key: PSB 加密密钥
         """
-        self.key1 = self._KEY1
-        self.key2 = self._KEY2
-        self.key3 = self._KEY3
-        self.key4 = key & self._MASK
+        self.key1 = self.KEY1
+        self.key2 = self.KEY2
+        self.key3 = self.KEY3
+        self.key4 = key & self.MASK
         self.current_key = 0
 
     def encode(self, data: bytes) -> bytes:
@@ -143,9 +144,9 @@ class _StreamCipher:
         for index in range(len(output)):
             if self.current_key == 0:
                 # 当前密钥字用完时重新填充四字 XorShift128 状态。
-                a = (self.key1 ^ (self.key1 << 11)) & self._MASK
+                a = (self.key1 ^ (self.key1 << 11)) & self.MASK
                 b = self.key4
-                c = (a ^ b ^ ((a ^ (b >> 11)) >> 8)) & self._MASK
+                c = (a ^ b ^ ((a ^ (b >> 11)) >> 8)) & self.MASK
                 self.key1, self.key2, self.key3, self.key4 = self.key2, self.key3, b, c
                 self.current_key = c
 
@@ -167,12 +168,12 @@ def _recover_header_key(data: bytes) -> int:
         raise PsbError("encrypted PSB v3/v4 header required for automatic key recovery")
 
     # 固定字段后的第一个双字是已知的文件头长度。
-    known_plaintext = _expected_header_length(version)
+    known_plaintext = ExpectedHeaderLength(version)
     encrypted_word = struct.unpack_from("<I", data, 8)[0]
     first_stream_word = encrypted_word ^ known_plaintext
 
     # 反推第一次 XorShift128 输出以恢复 key4。
-    a = (_StreamCipher._KEY1 ^ (_StreamCipher._KEY1 << 11)) & 0xFFFFFFFF
+    a = (StreamCipher.KEY1 ^ (StreamCipher.KEY1 << 11)) & 0xFFFFFFFF
     transformed = first_stream_word ^ a ^ (a >> 8)
     return (transformed ^ (transformed >> 19)) & 0xFFFFFFFF
 
@@ -184,7 +185,7 @@ def _validate_header(data: bytes, version: int) -> None:
     :param version: PSB 版本
     :raises PsbError: 文件头无效时抛出
     """
-    length = _expected_header_length(version)
+    length = ExpectedHeaderLength(version)
     if len(data) < length:
         raise PsbError("truncated PSB header")
     values = struct.unpack_from("<8I", data, 8)
@@ -211,15 +212,15 @@ def _body_is_encrypted(data: bytes, version: int) -> bool:
     :param version: PSB 版本
     :returns: 正文看起来仍加密时返回 True
     """
-    position = _expected_header_length(version)
+    position = ExpectedHeaderLength(version)
     if position >= len(data):
         return True
 
     # 未压缩正文以一个紧凑数组标签开始，后面紧跟另一个标签。
     array_type = data[position]
-    if 0x0C < array_type <= 0x10:
+    if PsbObjType.ARRAY_N1 <= array_type <= PsbObjType.ARRAY_N8:
         entry_pos = position + 1 + (array_type - 0x0C)
-        if entry_pos < len(data) and 0x0C < data[entry_pos] <= 0x10: return False
+        if entry_pos < len(data) and 0x0C <= data[entry_pos] <= 0x14: return False
     return True
 
 
@@ -234,14 +235,14 @@ def DecryptPsb(data: bytes, key: int | None = None) -> bytes:
     if len(data) < 16 or data[:4] != b"PSB\0": raise PsbError("expected an unwrapped PSB stream")
 
     version, encrypted = struct.unpack_from("<HH", data, 4)
-    length = _expected_header_length(version)
+    length = ExpectedHeaderLength(version)
     canonical = bytearray(data)
-    cipher: _StreamCipher | None = None
+    cipher: StreamCipher | None = None
 
     # 文件头加密覆盖第 8..header_length 字节，并把第 6..8 字节清零。
     if encrypted:
         if key is None: key = _recover_header_key(data)
-        cipher = _StreamCipher(key)
+        cipher = StreamCipher(key)
         canonical[8:length] = cipher.encode(bytes(canonical[8:length]))
         canonical[6:8] = b"\0\0"
 
@@ -251,7 +252,7 @@ def DecryptPsb(data: bytes, key: int | None = None) -> bytes:
     # 正文沿用文件头之后的流状态；索引表位于 offset_chunk_offsets 之前。
     if _body_is_encrypted(bytes(canonical), version):
         if key is None: raise PsbError("encrypted PSB body requires an explicit key")
-        cipher = cipher or _StreamCipher(key)
+        cipher = cipher or StreamCipher(key)
         offset_chunk_offsets = struct.unpack_from("<I", canonical, 24)[0]
         canonical[length:offset_chunk_offsets] = cipher.encode(bytes(canonical[length:offset_chunk_offsets]))
         if _body_is_encrypted(bytes(canonical), version): raise PsbError("PSB body remained encrypted after decryption")
@@ -272,10 +273,10 @@ def UnwrapPsb(data: bytes) -> bytes:
     :returns: 以 PSB 签名开头的 PSB 字节
     :raises PsbError: 外壳不受支持或损坏时抛出
     """
-    from .compression import _restore_psb_resources
+    from .compression import RestorePsbResources
 
     if data.startswith(b"PSB\0"):
-        return _restore_psb_resources(data)
+        return RestorePsbResources(data)
 
     # 标准 LZ4 帧魔数。
     if data.startswith(b"\x04\x22\x4D\x18"):
@@ -307,7 +308,7 @@ def UnwrapPsb(data: bytes) -> bytes:
 
     if not pure.startswith(b"PSB\0"):
         raise PsbError("decompressed payload is not a PSB stream")
-    return _restore_psb_resources(pure)
+    return RestorePsbResources(pure)
 
 
 class PsbReader:
@@ -379,7 +380,7 @@ class PsbReader:
 
         if encrypted: raise PsbError("PSB header is still encrypted")
 
-        length = _expected_header_length(version)
+        length = ExpectedHeaderLength(version)
         if len(data) < length: raise PsbError("truncated PSB header")
         values = struct.unpack_from("<8I", data, 8)
 

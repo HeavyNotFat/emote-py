@@ -9,15 +9,15 @@ from itertools import repeat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .psb import PsbError, _expected_header_length
+from .psb import ExpectedHeaderLength, PsbError
 
 
 __all__ = ["Compress", "Uncompress"]
 
 # 在原名称表前插入目录；其首字节不可能是合法的 PSB 数组标签。
 _MAGIC = b"\xFEGeMotePSB\x1A"
-_DIRECTORY = struct.Struct("<11sBIII")  # 标志、版本、原文件长度、CRC-32、记录数
-_RESOURCE = struct.Struct("<III")  # 原文件偏移、原长度、压缩长度
+DIRECTORY = struct.Struct("<11sBIII")  # 标志、版本、原文件长度、CRC-32、记录数
+RESOURCE = struct.Struct("<III")  # 原文件偏移、原长度、压缩长度
 _MAX_PSB_SIZE = 512 * 1024 * 1024
 _MAX_INDEX_COUNT = 1_000_000
 
@@ -65,7 +65,7 @@ def _resource_ranges(
     version, flags = struct.unpack_from("<HH", data, 4)
     if flags:
         raise PsbError("PSB resource compression only supports unencrypted files")
-    head_len = _expected_header_length(version)
+    head_len = ExpectedHeaderLength(version)
     if len(data) < head_len or size < head_len:
         raise PsbError("truncated PSB header")
 
@@ -142,41 +142,41 @@ def _pack_resources(data: bytes, level: int) -> bytes:
     cursor = head_len
     saving = 0
     for start, end in ranges:
-        if level == 0 or end - start <= _RESOURCE.size:
+        if level == 0 or end - start <= RESOURCE.size:
             continue
         packed = zlib.compress(view[start:end], level)
-        gain = end - start - len(packed) - _RESOURCE.size
+        gain = end - start - len(packed) - RESOURCE.size
         if gain > 0:
-            records.append(_RESOURCE.pack(start, end - start, len(packed)))
+            records.append(RESOURCE.pack(start, end - start, len(packed)))
             body.extend((view[cursor:start], packed))
             cursor = end
             saving += gain
-    if saving <= _DIRECTORY.size:
+    if saving <= DIRECTORY.size:
         return data
-    directory = _DIRECTORY.pack(_MAGIC, 1, len(data), zlib.crc32(data), len(records))
+    directory = DIRECTORY.pack(_MAGIC, 1, len(data), zlib.crc32(data), len(records))
     return b"".join([view[:head_len], directory, *records, *body, view[cursor:]])
 
 
-def _restore_psb_resources(data: bytes) -> bytes:
+def RestorePsbResources(data: bytes) -> bytes:
     """恢复本项目的资源压缩扩展；其他字节流原样返回。"""
     if len(data) < 8 or not data.startswith(b"PSB\0"):
         return data
     version, flags = struct.unpack_from("<HH", data, 4)
     if flags or version not in (2, 3, 4):
         return data
-    head_len = _expected_header_length(version)
+    head_len = ExpectedHeaderLength(version)
     if not data.startswith(_MAGIC, head_len):
         return data
 
-    directory_end = head_len + _DIRECTORY.size
+    directory_end = head_len + DIRECTORY.size
     if directory_end > len(data):
         raise PsbError("truncated GeMote PSB resource directory")
-    _, format_version, size, checksum, count = _DIRECTORY.unpack_from(data, head_len)
+    _, format_version, size, checksum, count = DIRECTORY.unpack_from(data, head_len)
     if format_version != 1:
         raise PsbError(f"unsupported GeMote PSB resource format version {format_version}")
     if not len(data) < size <= _MAX_PSB_SIZE:
         raise PsbError("invalid GeMote PSB original size (maximum 512 MiB)")
-    body_start = directory_end + count * _RESOURCE.size
+    body_start = directory_end + count * RESOURCE.size
     if not 0 < count <= 2 * _MAX_INDEX_COUNT or body_start > len(data):
         raise PsbError("invalid or truncated GeMote PSB resource entries")
 
@@ -184,7 +184,7 @@ def _restore_psb_resources(data: bytes) -> bytes:
     original, physical = head_len, body_start
     plain = [(0, head_len, 0)]
     packed: list[tuple[int, int, int, int]] = []
-    for start, raw_len, packed_len in _RESOURCE.iter_unpack(view[directory_end:body_start]):
+    for start, raw_len, packed_len in RESOURCE.iter_unpack(view[directory_end:body_start]):
         end = start + raw_len
         if not original <= start < end <= size or not 0 < packed_len < raw_len:
             raise PsbError("invalid GeMote PSB resource interval or length")
@@ -284,7 +284,7 @@ def Compress(source: str | Path, destination: str | Path, *, level: int = 9) -> 
     if type(level) is not int or not 0 <= level <= 9:
         raise ValueError("compression level must be an integer from 0 to 9")
     data, target = _source_and_target(source, destination)
-    packed = _pack_resources(data, level) if _restore_psb_resources(data) is data else data
+    packed = _pack_resources(data, level) if RestorePsbResources(data) is data else data
     return _write_psb(target, packed)
 
 
@@ -298,7 +298,7 @@ def Uncompress(source: str | Path, destination: str | Path) -> Path:
     :raises OSError: 文件操作失败
     """
     data, target = _source_and_target(source, destination)
-    restored = _restore_psb_resources(data)
+    restored = RestorePsbResources(data)
     if restored is data:
         view = memoryview(data)
         _resource_ranges(data, len(data), lambda start, end: view[start:end])

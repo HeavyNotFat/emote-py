@@ -24,7 +24,7 @@ class TransparentWindowTests(unittest.TestCase):
             (pyqt5_desktop_pet, pyqt5_desktop_pet.DesktopPetEmote),
         ):
             with self.subTest(view=factory.__name__), patch.object(
-                module, "EmoteGL", return_value=SimpleNamespace(is_initialized=False)
+                module, "Model", return_value=SimpleNamespace(is_initialized=False)
             ):
                 view = factory()
                 self.addCleanup(view.close)
@@ -50,7 +50,7 @@ class TransparentWindowTests(unittest.TestCase):
                 self.assertEqual(view.geometry(), windowed)
 
     def test_windows_near_fullscreen_leaves_a_pixel_and_restores_window_bounds(self) -> None:
-        with patch.object(pyqt5_translucent_background, "EmoteGL", return_value=SimpleNamespace(is_initialized=False)):
+        with patch.object(pyqt5_translucent_background, "Model", return_value=SimpleNamespace(is_initialized=False)):
             view = pyqt5_translucent_background.EmoteView()
         self.addCleanup(view.close)
         windowed = QRect(-900, 100, 360, 620)

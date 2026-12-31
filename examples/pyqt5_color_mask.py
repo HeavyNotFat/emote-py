@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import QApplication, QMainWindow, QMessageBox, QOpenGLWidge
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emote import EmoteGL
+from emote import Model
 
 MODEL_PATH = Path(__file__).resolve().with_name("chara.psb")
 
@@ -18,7 +18,7 @@ MODEL_PATH = Path(__file__).resolve().with_name("chara.psb")
 class _ColorPreview(QOpenGLWidget):
     def __init__(self, model: Path) -> None:
         super().__init__()
-        self.emote = EmoteGL(model, background=(24, 28, 38, 255))
+        self.emote = Model(model, background=(24, 28, 38, 255))
         self._alpha = np.zeros((1, 128), dtype=np.uint8)
         self._alpha[:, :64] = 255
 
@@ -31,7 +31,8 @@ class _ColorPreview(QOpenGLWidget):
         self.emote.Resize(width, height, self.devicePixelRatioF())
 
     def paintGL(self) -> None:
-        self.emote.Render()
+        self.emote.Update()
+        self.emote.Draw()
 
     def _set_tint(self, enabled: bool) -> None:
         self.emote.SetColor((255, 170, 120, 210) if enabled else None)

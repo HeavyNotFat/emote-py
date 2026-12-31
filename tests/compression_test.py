@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from emote import Compress, PsbError, ReadPsb, Uncompress
-from emote.asset.compression import _DIRECTORY, _RESOURCE
+from emote.asset.compression import DIRECTORY, RESOURCE
 
 
 def _index(values: tuple[int, ...] = ()) -> bytes:
@@ -22,7 +22,7 @@ def _index(values: tuple[int, ...] = ()) -> bytes:
     ])
 
 
-def _fixture(
+def fixture(
     chunks: tuple[bytes, ...], *, version: int = 2, extra: tuple[bytes, ...] = (),
     extra_first: bool = False, alias: bool = False, root_last: bool = False,
 ) -> bytes:
@@ -93,7 +93,7 @@ class ResourceCompressionTests(unittest.TestCase):
         ):
             with self.subTest(version=version, extra_first=extra_first, root_last=root_last):
                 extra = (b"extra resource\x00" * 1056,) if version == 4 else ()
-                data = _fixture((self.pixel_data, noise, b""), version=version,
+                data = fixture((self.pixel_data, noise, b""), version=version,
                                 extra=extra, extra_first=extra_first, root_last=root_last)
                 self.source.write_bytes(data)
                 self.assertEqual(Compress(self.source, self.packed), self.packed)
@@ -108,7 +108,7 @@ class ResourceCompressionTests(unittest.TestCase):
 
     def test_project_reader_sees_the_same_resources(self) -> None:
         extra = (b"\x00\x01" * 4096,)
-        self.source.write_bytes(_fixture((self.pixel_data,), version=4, extra=extra, alias=True))
+        self.source.write_bytes(fixture((self.pixel_data,), version=4, extra=extra, alias=True))
         Compress(self.source, self.packed)
         document = ReadPsb(self.packed)
         self.assertEqual(document.root, {})
@@ -117,7 +117,7 @@ class ResourceCompressionTests(unittest.TestCase):
         self.assertEqual(document.extra_chunks, extra)
 
     def test_no_savings_and_plain_uncompress_copy_exactly(self) -> None:
-        data = _fixture((random.Random(516).randbytes(1024),))
+        data = fixture((random.Random(516).randbytes(1024),))
         self.source.write_bytes(data)
         Compress(self.source, self.packed)
         self.assertEqual(self.packed.read_bytes(), data)
@@ -125,7 +125,7 @@ class ResourceCompressionTests(unittest.TestCase):
         self.assertEqual(self.restored.read_bytes(), data)
 
     def test_no_larger_output_on_repeated_compression(self) -> None:
-        data = _fixture((self.pixel_data,), version=4, extra_first=True)
+        data = fixture((self.pixel_data,), version=4, extra_first=True)
         self.source.write_bytes(data)
         Compress(self.source, self.packed)
         packed = self.packed.read_bytes()
@@ -136,7 +136,7 @@ class ResourceCompressionTests(unittest.TestCase):
         self.assertEqual(self.restored.read_bytes(), data)
 
     def test_rejects_wrapped_flagged_unsupported_and_truncated_input(self) -> None:
-        data = _fixture((self.pixel_data,))
+        data = fixture((self.pixel_data,))
         damaged = (b"not a bare PSB\0", data[:6] + b"\x01\0" + data[8:],
                    data[:4] + b"\x05\0" + data[6:], data[:-32])
         for case, payload in enumerate(damaged):
@@ -148,14 +148,14 @@ class ResourceCompressionTests(unittest.TestCase):
                     self.assertFalse(self.restored.exists())
 
     def test_rejects_damaged_resource_directory_and_storage(self) -> None:
-        self.source.write_bytes(_fixture((self.pixel_data,)))
+        self.source.write_bytes(fixture((self.pixel_data,)))
         Compress(self.source, self.packed)
         data = self.packed.read_bytes()
         header_end = 40
-        directory_end = header_end + _DIRECTORY.size
-        _, _, _, _, count = _DIRECTORY.unpack_from(data, header_end)
-        first_start, _, _ = _RESOURCE.unpack_from(data, directory_end)
-        first_stream = directory_end + count * _RESOURCE.size + first_start - header_end
+        directory_end = header_end + DIRECTORY.size
+        _, _, _, _, count = DIRECTORY.unpack_from(data, header_end)
+        first_start, _, _ = RESOURCE.unpack_from(data, directory_end)
+        first_stream = directory_end + count * RESOURCE.size + first_start - header_end
         broken_stream = bytearray(data)
         broken_stream[first_stream] ^= 0x80
         corrupted_tail = data[:-1] + bytes((data[-1] ^ 0x80,))
@@ -170,7 +170,7 @@ class ResourceCompressionTests(unittest.TestCase):
                 self.assertEqual(self.restored.read_bytes(), b"existing output")
 
     def test_invalid_levels_and_same_path_leave_source_unchanged(self) -> None:
-        data = _fixture((self.pixel_data,))
+        data = fixture((self.pixel_data,))
         self.source.write_bytes(data)
         for level in (-1, 10, 2.5, True):
             with self.subTest(level=level), self.assertRaises(ValueError):
@@ -182,7 +182,7 @@ class ResourceCompressionTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), data)
 
     def test_rejects_a_hard_link_to_the_source(self) -> None:
-        self.source.write_bytes(_fixture((self.pixel_data,)))
+        self.source.write_bytes(fixture((self.pixel_data,)))
         try:
             os.link(self.source, self.packed)
         except OSError as exc:
@@ -192,7 +192,7 @@ class ResourceCompressionTests(unittest.TestCase):
                 operation(self.source, self.packed)
 
     def test_write_failure_leaves_no_temporary_output(self) -> None:
-        self.source.write_bytes(_fixture((self.pixel_data,)))
+        self.source.write_bytes(fixture((self.pixel_data,)))
         self.packed.write_bytes(b"existing output")
         with patch.object(Path, "replace", side_effect=OSError("replacement failed")):
             with self.assertRaisesRegex(OSError, "replacement failed"):

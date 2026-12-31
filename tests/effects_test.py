@@ -13,10 +13,10 @@ if str(ROOT) not in sys.path:
 MODELS_DIR = Path(os.environ.get("EMOTE_MODELS_DIR", ROOT / "examples"))
 MODEL_PATH = Path(os.environ.get("EMOTE_TEST_MODEL", MODELS_DIR / "chara.psb"))
 
-from emote import EmoteGL, EmoteModel
+from emote import EmoteModel, Model
 from emote.operation.automation import BlinkSystem
 from emote.operation.physics import (
-    _BustParams, _BustState, _PendParams, _PendState, _step_bust, _step_pend,
+    BustParams, BustState, PendParams, PendState, StepBust, StepPend,
 )
 from emote.operation.sensor import MouseFollowSystem
 
@@ -104,127 +104,124 @@ class MouseFollowTests(unittest.TestCase):
         system.Apply(parameters)
         self.assertAlmostEqual(parameters["face_eye_LR"], 12.0, places=2)
 
-    def test_emote_gl_follow_switch_and_manual_override(self) -> None:
-        gl = EmoteGL()
+    def test_model_follow_switch_and_manual_override(self) -> None:
+        gl = Model(mouse_follow=False)
         gl.Resize(640, 720)
-        gl.LoadModel(MODEL_PATH)
+        gl.LoadModelJson(MODEL_PATH)
         self.assertFalse(gl.mouse_follow_enabled)
         gl.SetMouseFollow()
-        gl.SetMousePosition(410.0, 360.0)
+        gl.Drag(410.0, 360.0)
         for _ in range(120):
-            gl.Advance(1.0 / 60.0)
-        gl._rebuild_geometry()
+            gl.UpdateMotion(1.0 / 60.0)
+        gl.RebuildGeometry()
 
-        parameters = gl._last_pose_parameters
+        parameters = gl.pose_parameters
         self.assertIsNotNone(parameters)
         self.assertAlmostEqual(parameters["face_eye_LR"], 3.375, places=3)
         self.assertGreater(parameters["head_LR"], 1.0)
         self.assertLess(parameters["head_LR"], 3.0)
 
-        gl.SetParameter("head_LR", -30.0)
-        gl._rebuild_geometry()
-        self.assertEqual(gl._last_pose_parameters["head_LR"], -30.0)
+        gl.SetParameterValue("head_LR", -30.0)
+        gl.RebuildGeometry()
+        self.assertEqual(gl.pose_parameters["head_LR"], -30.0)
 
-        gl.ClearParameter()
+        gl.ResetAllParameters()
         gl.SetMouseFollow(False)
-        gl._rebuild_geometry()
-        self.assertNotIn("face_eye_LR", gl._last_pose_parameters)
+        gl.RebuildGeometry()
+        self.assertNotIn("face_eye_LR", gl.pose_parameters)
 
 
 class PhysicsTests(unittest.TestCase):
     def test_bust_spring_follows_a_moving_anchor_and_settles(self) -> None:
-        params = _BustParams(0.0, 0.2, 0.2, 1.0, 1.0)
-        state = _BustState([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 0.0)
-        _step_bust(state, params, 1.0, (0.0, 0.0, 0.0))
-        output = _step_bust(state, params, 1.0, (10.0, 0.0, 0.0))
+        params = BustParams(0.0, 0.2, 0.2, 1.0, 1.0)
+        state = BustState([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 0.0)
+        StepBust(state, params, 1.0, (0.0, 0.0, 0.0))
+        output = StepBust(state, params, 1.0, (10.0, 0.0, 0.0))
         self.assertIsNotNone(output)
         self.assertLess(output[0], 0.0)
         for _ in range(400):
-            output = _step_bust(state, params, 1.0, (10.0, 0.0, 0.0))
+            output = StepBust(state, params, 1.0, (10.0, 0.0, 0.0))
         self.assertLess(abs(output[0]), 1e-3)
-        self.assertIsNone(_step_bust(state, params, 0.0, (20.0, 0.0, 0.0)))
+        self.assertIsNone(StepBust(state, params, 0.0, (20.0, 0.0, 0.0)))
         self.assertEqual(state.last_anchor, (20.0, 0.0, 0.0))
 
     def test_pendulum_lags_a_moving_anchor(self) -> None:
-        params = _PendParams(
+        params = PendParams(
             0.5, 0.1, 0.1, 0.5, 0.5, 0.0, 0.0,
             (10.0, 10.0), (1.0, 1.0), (1.0, 1.0), 0,
         )
-        state = _PendState(
+        state = PendState(
             [[0.0, 10.0, 0.0], [0.0, 20.0, 0.0]],
             [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
             0.0,
             first_tick=False,
         )
-        _step_pend(state, params, 1.0, (0.0, 0.0, 0.0))
-        output = _step_pend(state, params, 2.4, (20.0, 0.0, 0.0))
+        StepPend(state, params, 1.0, (0.0, 0.0, 0.0))
+        output = StepPend(state, params, 2.4, (20.0, 0.0, 0.0))
         self.assertIsNotNone(output)
         self.assertLess(output[0], 0.0)
         self.assertLess(output[1], 0.0)
-        self.assertIsNone(_step_pend(state, params, 0.0, (30.0, 0.0, 0.0)))
+        self.assertIsNone(StepPend(state, params, 0.0, (30.0, 0.0, 0.0)))
         self.assertEqual(state.last_anchor, (20.0, 0.0, 0.0))
 
     @unittest.skipUnless(MODEL_PATH.is_file(), f"missing model: {MODEL_PATH}")
-    def test_emote_gl_physics_switch_produces_sway_during_playback(self) -> None:
-        gl = EmoteGL()
+    def test_model_physics_switch_produces_sway_during_playback(self) -> None:
+        gl = Model(physics=False)
         gl.Resize(640, 720)
-        gl.LoadModel(MODEL_PATH)
+        gl.LoadModelJson(MODEL_PATH)
         self.assertFalse(gl.physics_enabled)
         gl.SetPhysics()
         self.assertTrue(gl.physics_enabled)
-        gl.SetTimeline("sample_00")
+        gl.StartMotion("sample_00", 0)
         gl.SeekTimeline(20.0)
 
         for _ in range(25):
-            self.assertTrue(gl.Advance(1.0 / 60.0))
-            gl._rebuild_geometry()
+            self.assertTrue(gl.UpdateMotion(1.0 / 60.0))
+            gl.RebuildGeometry()
 
-        self.assertTrue(any(abs(value) > 0.01 for value in gl._physics.outputs.values()))
-        self.assertNotEqual(gl._last_pose_parameters.get("bust_UD", 0.0), 0.0)
-        gl.SetParameter("bust_UD", 1.25)
-        gl._rebuild_geometry()
-        self.assertEqual(gl._last_pose_parameters["bust_UD"], 1.25)
-        gl.ClearParameter()
+        self.assertTrue(any(abs(value) > 0.01 for value in gl.physics_outputs.values()))
+        self.assertNotEqual(gl.pose_parameters.get("bust_UD", 0.0), 0.0)
+        gl.SetParameterValue("bust_UD", 1.25)
+        gl.RebuildGeometry()
+        self.assertEqual(gl.pose_parameters["bust_UD"], 1.25)
+        gl.ResetAllParameters()
         gl.SetPhysics(False)
-        gl._rebuild_geometry()
+        gl.RebuildGeometry()
         self.assertFalse(gl.physics_enabled)
-        self.assertNotIn("bust_UD", gl._last_pose_parameters)
-
+        self.assertNotIn("bust_UD", gl.pose_parameters)
 
 @unittest.skipUnless(MODEL_PATH.is_file(), f"missing model: {MODEL_PATH}")
 class SwitchTests(unittest.TestCase):
     def test_new_systems_default_to_disabled(self) -> None:
-        gl = EmoteGL()
-        gl.LoadModel(MODEL_PATH)
+        gl = Model(mouse_follow=False, physics=False, blink=False)
+        gl.LoadModelJson(MODEL_PATH)
         self.assertFalse(gl.physics_enabled)
         self.assertFalse(gl.mouse_follow_enabled)
         self.assertFalse(gl.blink_enabled)
         gl.SetPhysics()
         gl.SetMouseFollow()
-        gl.SetBlink()
+        gl.SetAutoBlinkEnable(True)
         self.assertTrue(gl.physics_enabled)
         self.assertTrue(gl.mouse_follow_enabled)
         self.assertTrue(gl.blink_enabled)
 
     def test_clear_and_reload_reset_pose_but_keep_effects_enabled(self) -> None:
-        gl = EmoteGL()
-        gl.LoadModel(MODEL_PATH)
-        gl.SetTimeline(0)
-        gl.SetParameter("test_override", 15.0)
-        gl.SetMousePosition(400.0, 300.0)
+        gl = Model(mouse_follow=False, physics=False, blink=False)
+        gl.LoadModelJson(MODEL_PATH)
+        gl.StartMotion("sample_00", 0)
+        gl.SetParameterValue("test_override", 15.0)
+        gl.Drag(400.0, 300.0)
         gl.SetPhysics()
         gl.SetMouseFollow()
-        gl.SetBlink()
-
+        gl.SetAutoBlinkEnable(True)
         gl.ClearModel()
         self.assertIsNone(gl.Stats())
         self.assertEqual((gl.vertex_count, gl.draw_calls), (0, 0))
-
-        gl.LoadModel(MODEL_PATH)
+        gl.LoadModelJson(MODEL_PATH)
         self.assertGreater(gl.vertex_count, 0)
         self.assertIsNone(gl.timeline_index)
-        self.assertNotIn("test_override", gl._last_pose_parameters)
-        self.assertFalse(gl._mouse_follow.targets)
+        self.assertNotIn("test_override", gl.pose_parameters)
+        self.assertFalse(gl.mouse_follow_targets)
         self.assertTrue(gl.physics_enabled)
         self.assertTrue(gl.mouse_follow_enabled)
         self.assertTrue(gl.blink_enabled)

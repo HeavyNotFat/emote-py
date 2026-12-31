@@ -16,11 +16,11 @@ MODELS_DIR = Path(os.environ.get("EMOTE_MODELS_DIR", ROOT / "examples"))
 
 from pyopengltk import OpenGLFrame
 
-from emote import EmoteGL, EmoteModelError
+from emote import EmoteModelError, Model
 
 
 def _format_stats(stats: tuple[int, int, int, float] | None) -> str:
-    """把 EmoteGL 返回的数值统计信息格式化为状态栏文本。"""
+    """把 Model 返回的数值统计信息格式化为状态栏文本。"""
     if stats is None:
         return "未加载模型"
 
@@ -38,7 +38,7 @@ class TkEmoteView(OpenGLFrame):
         **kwargs,
     ):
         super().__init__(master, **kwargs)
-        self.gl = EmoteGL(mesh_segments=mesh_segments)
+        self.gl = Model(mesh_segments=mesh_segments)
         self.animate = 1
         self._drag_origin: tuple[int, int] | None = None
         self._last_time = time.perf_counter()
@@ -61,10 +61,11 @@ class TkEmoteView(OpenGLFrame):
         dt = min(max(now - self._last_time, 0.0), 0.1)
         self._last_time = now
         self.gl.Resize(max(1, self.winfo_width()), max(1, self.winfo_height()), 1.0)
-        self.gl.Render(dt)
+        self.gl.Update(dt)
+        self.gl.Draw()
 
     def load_model(self, path: str | Path):
-        model = self.gl.LoadModel(path)
+        model = self.gl.LoadModelJson(path)
         self._last_time = time.perf_counter()
         return model
 
@@ -163,7 +164,10 @@ class TkEmoteApp:
     def _timeline_changed(self, _event=None) -> None:
         label = self.timeline_var.get()
         try:
-            self.view.gl.SetTimeline(None if label == self.DEFAULT_TIMELINE else label)
+            if label == self.DEFAULT_TIMELINE:
+                self.view.gl.ResetPose()
+            else:
+                self.view.gl.StartMotion(label, 0)
         except (EmoteModelError, OSError, ValueError) as exc:
             messagebox.showerror("时间轴错误", str(exc), parent=self.root)
         self.view._last_time = time.perf_counter()

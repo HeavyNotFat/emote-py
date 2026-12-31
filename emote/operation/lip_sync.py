@@ -18,12 +18,12 @@ _PCM_DTYPES = {1: "u1", 2: "<i2", 4: "<i4"}
 
 
 @dataclass(frozen=True)
-class _Envelope:
+class Envelope:
     duration: float
     window: float
     levels: np.ndarray
 
-    def _sample(self, seconds: float) -> float:
+    def Sample(self, seconds: float) -> float:
         """在短窗的实际中心之间插值。"""
         cursor = max(0.0, seconds / self.window - 0.5)
         last = self.levels.size - 1
@@ -38,7 +38,7 @@ class _Envelope:
         return level + weight * (float(self.levels[index + 1]) - level)
 
 
-def _pcm_samples(raw: bytes, width: int) -> np.ndarray:
+def PcmSamples(raw: bytes, width: int) -> np.ndarray:
     if width == 3:
         triples = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
         unsigned = triples[:, 0] | (triples[:, 1] << 8) | (triples[:, 2] << 16)
@@ -52,7 +52,7 @@ def _pcm_samples(raw: bytes, width: int) -> np.ndarray:
     return samples
 
 
-def _analyze_wav(path: str | Path) -> _Envelope:
+def AnalyzeWav(path: str | Path) -> Envelope:
     """分块分析短窗 RMS，只保留用于渲染的归一化包络。
 
     :param path: 本地整数 PCM WAV 路径
@@ -78,7 +78,7 @@ def _analyze_wav(path: str | Path) -> _Envelope:
                 raw = source.readframes(count)
                 if len(raw) != count * channels * width:
                     raise ValueError("lip sync WAV sample data is truncated")
-                samples = _pcm_samples(raw, width)
+                samples = PcmSamples(raw, width)
                 # 先求各声道能量，避免反相声道在混合时互相抵消。
                 np.square(samples, out=samples)
                 starts = np.arange(0, samples.size, window_samples)
@@ -97,10 +97,10 @@ def _analyze_wav(path: str | Path) -> _Envelope:
         np.clip(levels, 0.0, 1.0, out=levels)
     else:
         levels.fill(0.0)
-    return _Envelope(frame_count / rate, window_frames / rate, levels)
+    return Envelope(frame_count / rate, window_frames / rate, levels)
 
 
-def _mouth_control(
+def MouthControl(
     metadata: dict[str, Any], parameter: str | None, closed: float | None, opened: float | None
 ) -> tuple[str, float, float]:
     if parameter is not None and (not isinstance(parameter, str) or not parameter.strip()):
@@ -149,8 +149,8 @@ def _mouth_control(
 
 
 @dataclass
-class _Playback:
-    envelope: _Envelope
+class Playback:
+    envelope: Envelope
     parameter: str
     closed: float
     opened: float
@@ -159,20 +159,20 @@ class _Playback:
     position: float = 0.0
 
 
-class _LipSync:
+class LipSync:
     def __init__(self) -> None:
         self._generation = 0
-        self._playback: _Playback | None = None
+        self._playback: Playback | None = None
 
     @property
     def active(self) -> bool:
         return self._playback is not None
 
-    def _reset(self) -> None:
+    def Reset(self) -> None:
         self._generation += 1
         self._playback = None
 
-    async def _start(
+    async def Start(
         self,
         path: str | Path,
         metadata: dict[str, Any],
@@ -194,21 +194,21 @@ class _LipSync:
         """
         if clock is not None and not callable(clock):
             raise TypeError("lip sync clock must be callable")
-        label, start, end = _mouth_control(metadata, parameter, closed, opened)
+        label, start, end = MouthControl(metadata, parameter, closed, opened)
         self._generation += 1
         token = self._generation
         try:
-            envelope = await asyncio.to_thread(_analyze_wav, path)
+            envelope = await asyncio.to_thread(AnalyzeWav, path)
         except (OSError, ValueError):
             if token != self._generation:
                 return 0.0
             raise
         if token != self._generation:
             return 0.0
-        self._playback = _Playback(envelope, label, start, end, clock, envelope._sample(0.0))
+        self._playback = Playback(envelope, label, start, end, clock, envelope.Sample(0.0))
         return envelope.duration
 
-    def _update(self, seconds: float) -> bool:
+    def Update(self, seconds: float) -> bool:
         """按帧时差或播放器位置推进，不跟随模型动画播放速度。
 
         :param seconds: 真实经过的秒数；配置播放器时忽略
@@ -235,13 +235,13 @@ class _LipSync:
         if position >= playback.envelope.duration:
             self._playback = None
             return True
-        amount = playback.envelope._sample(position)
+        amount = playback.envelope.Sample(position)
         changed = amount != playback.amount
         playback.position = position
         playback.amount = amount
         return changed
 
-    def _apply(self, parameters: dict[str, float]) -> None:
+    def Apply(self, parameters: dict[str, float]) -> None:
         playback = self._playback
         if playback is not None:
             parameters[playback.parameter] = (

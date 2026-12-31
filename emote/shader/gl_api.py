@@ -5,10 +5,10 @@ import ctypes
 import numpy as np
 from OpenGL import GL
 
-from .material import _Material
+from .material import Material
 
 _UNLOADED_SENTINEL = object()
-_DEFAULT_BACKGROUND = (24, 28, 38, 255)
+DEFAULT_BACKGROUND = (24, 28, 38, 255)
 
 
 class GLBase:
@@ -20,9 +20,10 @@ class GLBase:
     VERTEX_SHADER = ""
     FRAGMENT_SHADER = ""
 
-    def __init__(self, *, background: tuple[int, ...] | None = _DEFAULT_BACKGROUND) -> None:
+    def __init__(self, *, background: tuple[int, ...] | None = DEFAULT_BACKGROUND) -> None:
         """创建空的 OpenGL 资源和视图状态。"""
         # GL 对象；0 表示尚未创建。
+        self._background = background
         self._gl_ready = False
         self._program = 0
         self._vao = 0
@@ -46,8 +47,8 @@ class GLBase:
         self._width = 640
         self._height = 480
         self._dpr = 1.0
-        self._material = _Material()
-        self._set_background(background)
+        self._material = Material()
+        self.SetBackground(background)
 
     @property
     def is_initialized(self) -> bool:
@@ -64,6 +65,16 @@ class GLBase:
         """下一帧要提交的绘制批次数。"""
         return len(self._batches)
 
+    @property
+    def background(self) -> tuple[int, ...]:
+        """当前背景 RGBA 颜色。"""
+        return self._background
+
+    @property
+    def vertex_data(self) -> np.ndarray:
+        """当前缓存的顶点数组。"""
+        return self._vertex_data
+
     def Resize(self, width: int, height: int, device_pixel_ratio: float = 1.0) -> None:
         """设置逻辑尺寸和高 DPI 比例。
 
@@ -79,7 +90,7 @@ class GLBase:
             self._pose_dirty = True
         self._dpr = max(0.1, float(device_pixel_ratio))
 
-    def _set_background(self, color: tuple[int, ...] | None = None) -> None:
+    def SetBackground(self, color: tuple[int, ...] | None = None) -> None:
         """设置背景 RGBA 颜色。
 
         传入 None 请求透明清屏；顶层窗口必须提供 alpha 通道和透明合成。
@@ -100,9 +111,7 @@ class GLBase:
 
         self._background = values
 
-    SetBackground = _set_background
-
-    def _initialize(self) -> None:
+    def Initialize(self) -> None:
         """在当前 OpenGL 3.3 Core 上下文中创建着色器程序、VAO、VBO 和纹理。"""
         if self._gl_ready:
             return
@@ -111,7 +120,7 @@ class GLBase:
         self._size_location = GL.glGetUniformLocation(self._program, "u_size")
         self._opacity_location = GL.glGetUniformLocation(self._program, "u_opacity")
         self._sampler_location = GL.glGetUniformLocation(self._program, "u_texture")
-        self._material._initialize(self._program)
+        self._material.Initialize(self._program)
 
         # 交错布局：xy 位置、uv 纹理坐标；每个顶点 16 字节。
         self._vao = int(GL.glGenVertexArrays(1))
@@ -135,15 +144,14 @@ class GLBase:
         self._uploaded_version = -1
         self._ensure_textures_current()
 
-    Initialize = _initialize
-
-    def _release(self) -> None:
+    def Release(self) -> None:
         """释放当前上下文拥有的 OpenGL 资源。"""
         if not self._gl_ready:
+            self._on_release()
             return
 
         self._delete_textures()
-        self._material._release()
+        self._material.Release()
 
         if self._vbo:
             GL.glDeleteBuffers(1, [self._vbo])
@@ -159,15 +167,15 @@ class GLBase:
         self._gl_ready = False
         self._uploaded_version = -1
         self._texture_token_value = _UNLOADED_SENTINEL
+        self._on_release()
 
-    def Release(self) -> None:
-        """释放当前上下文拥有的 OpenGL 资源。"""
-        self._release()
+    def _on_release(self) -> None:
+        pass
 
-    def _draw(self) -> None:
+    def Draw(self) -> None:
         """向当前 OpenGL 帧缓冲绘制一帧。"""
         if not self._gl_ready:
-            self._initialize()
+            self.Initialize()
 
         if self._pose_dirty:
             self._rebuild_geometry()
@@ -197,7 +205,7 @@ class GLBase:
         GL.glUniform2f(self._size_location, float(self._width), float(self._height))
         GL.glUniform1i(self._sampler_location, 0)
         GL.glActiveTexture(GL.GL_TEXTURE0)
-        self._material._bind(self._width, self._height)
+        self._material.Bind(self._width, self._height)
         GL.glBindVertexArray(self._vao)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._vbo)
 
@@ -220,12 +228,8 @@ class GLBase:
         # 把绑定恢复为空，方便共享当前上下文的其他渲染器。
         GL.glBindVertexArray(0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
-        self._material._unbind()
+        self._material.Unbind()
         GL.glUseProgram(0)
-
-    def Draw(self) -> None:
-        """只绘制当前姿态，不推进时间轴或自动效果。"""
-        self._draw()
 
     def _rebuild_geometry(self) -> None:
         """为下一次绘制构建顶点和批次，由子类实现。"""

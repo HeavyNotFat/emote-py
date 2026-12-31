@@ -13,7 +13,7 @@ from PyQt5.QtGui import QMouseEvent
 from PyQt5.QtWidgets import QApplication, QToolBar
 
 from examples import psb_compression, pyqt5_color_mask, pyqt5_lip_sync, pyqt5_model_area
-from tests.compression_test import _fixture
+from tests.compression_test import fixture
 
 
 class StandaloneExamplesTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class CompressionExampleTests(unittest.TestCase):
             source = Path(directory) / "source.psb"
             packed = source.with_name("packed.psb")
             restored = source.with_name("restored.psb")
-            original = _fixture((b"\x10\x20\x30\xff" * 2048,))
+            original = fixture((b"\x10\x20\x30\xff" * 2048,))
             source.write_bytes(original)
 
             self.assertEqual(psb_compression._process(source, packed, compress=True), str(packed))
@@ -69,7 +69,7 @@ class QtExampleTests(unittest.TestCase):
         self.assertEqual(renderer.call_args.kwargs["background"][3], 255)
 
     def test_model_area_passes_global_coordinates_and_displays_status(self) -> None:
-        with patch.object(pyqt5_model_area, "EmoteGL", return_value=self.emote) as renderer:
+        with patch.object(pyqt5_model_area, "Model", return_value=self.emote) as renderer:
             window = pyqt5_model_area._HitWindow(self.path)
         self.addCleanup(window.close)
         self._check_opaque(window, renderer)
@@ -86,7 +86,7 @@ class QtExampleTests(unittest.TestCase):
         self.assertTrue(window.statusBar().currentMessage().startswith("命中模型"))
 
     def test_color_and_mask_controls_can_be_reset_independently(self) -> None:
-        with patch.object(pyqt5_color_mask, "EmoteGL", return_value=self.emote) as renderer:
+        with patch.object(pyqt5_color_mask, "Model", return_value=self.emote) as renderer:
             window = pyqt5_color_mask._ColorWindow(self.path)
         self.addCleanup(window.close)
         self._check_opaque(window, renderer)
@@ -103,7 +103,7 @@ class QtExampleTests(unittest.TestCase):
         self.emote.SetMask.assert_called_with(None)
 
     def test_lip_sync_uses_model_parameter_even_without_default_metadata(self) -> None:
-        self.emote.LoadModel.return_value = SimpleNamespace(
+        self.emote.LoadModelJson.return_value = SimpleNamespace(
             metadata={},
             objects={"actor": {"motion": {"base": {"parameter": [
                 {"id": "jaw_open_custom", "rangeBegin": -4, "rangeEnd": 20},
@@ -116,7 +116,7 @@ class QtExampleTests(unittest.TestCase):
 
         with (
             patch.object(pyqt5_lip_sync, "QMediaPlayer", return_value=player),
-            patch.object(pyqt5_lip_sync, "EmoteGL", return_value=self.emote) as renderer,
+            patch.object(pyqt5_lip_sync, "Model", return_value=self.emote) as renderer,
         ):
             window = pyqt5_lip_sync._LipSyncWindow(self.path)
             self.addCleanup(window.close)

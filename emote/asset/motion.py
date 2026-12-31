@@ -10,6 +10,7 @@ _Number = TypeVar("_Number", float, np.ndarray)
 
 class EmoteModelError(ValueError):
     """PSB 模型无效或使用了不受支持的特性时抛出。"""
+    pass
 
 
 @dataclass
@@ -34,7 +35,7 @@ class Timeline:
         """返回时间轴总帧数。"""
         return max(self.last_time if self.last_time >= 0 else self.end_frame, 0.0)
 
-    def _sample_time(self, frame: float) -> float:
+    def SampleTime(self, frame: float) -> float:
         """将时间轴帧限制在有效范围内，循环时间轴会回绕。
 
         :param frame: 输入的时间轴帧
@@ -56,50 +57,48 @@ class Timeline:
         :param frame: 时间轴帧
         :returns: 该帧的参数值字典
         """
-        frame = self._sample_time(frame)
+        frame = self.SampleTime(frame)
         result: dict[str, float] = {}
 
         for label, values in self.tracks.items():
             end = self.track_ends.get(label, self.end_frame)
-            result[label] = _sample_scalar_track(values, end, frame, 0.0)
+            result[label] = SampleScalarTrack(values, end, frame, 0.0)
 
         return result
 
-    def _apply_to(self, target: dict[str, float], frame: float) -> None:
+    def ApplyTo(self, target: dict[str, float], frame: float) -> None:
         """把时间轴采样结果就地应用到参数字典。
 
         :param target: 要更新的基础参数
         :param frame: 时间轴帧
         """
-        frame = self._sample_time(frame)
+        frame = self.SampleTime(frame)
 
         for label, values in self.tracks.items():
             end = self.track_ends.get(label, self.end_frame)
             # 差分时间轴从零开始采样并加到当前参数上。
             initial = 0.0 if self.diff else target.get(label, 0.0)
-            value = _sample_scalar_track(values, end, frame, initial)
+            value = SampleScalarTrack(values, end, frame, initial)
             target[label] = target.get(label, 0.0) + value if self.diff else value
 
-    SampleTime = _sample_time
-    ApplyTo = _apply_to
 
 
-def _number(value: Any, default: float = 0.0) -> float:
+def Number(value: Any, default: float = 0.0) -> float:
     """把 PSB 数值字段读取为浮点数。"""
     return default if value is None else float(value)
 
 
-def _whole(value: Any, default: int = 0) -> int:
+def Whole(value: Any, default: int = 0) -> int:
     """把 PSB 数值字段读取为整数。"""
     return default if value is None else int(value)
 
 
-def _lerp(first: _Number, last: _Number, fraction: float) -> _Number:
+def Lerp(first: _Number, last: _Number, fraction: float) -> _Number:
     """对两个数值做线性插值。"""
     return first + (last - first) * fraction
 
 
-def _sample_scalar_track(
+def SampleScalarTrack(
     values: list[tuple[float, float, int, float]], end_time: float, frame: float, initial: float
 ) -> float:
     """采样时间轴上的单个参数通道。
@@ -147,7 +146,7 @@ def _sample_scalar_track(
     return current
 
 
-def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: dict[str, float], frame: float) -> float:
+def ParameterFrame(owner: dict[str, Any], motion: dict[str, Any], variables: dict[str, float], frame: float) -> float:
     """把控制参数换算为局部参数帧。
 
     :param owner: 拥有 parameterize 索引的图层或运动体
@@ -162,7 +161,7 @@ def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: d
         return frame
 
     parameters = motion.get("parameter") or []
-    param_index = _whole(index, -1)
+    param_index = Whole(index, -1)
     if param_index < 0 or param_index >= len(parameters):
         raise EmoteModelError(f"invalid motion parameter index: {index!r}")
 
@@ -171,9 +170,9 @@ def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: d
         return frame
 
     name = parameter.get("id")
-    start = _number(parameter.get("rangeBegin"), 0.0)
-    end = _number(parameter.get("rangeEnd"), 0.0)
-    divisions = _number(parameter.get("division"), 0.0)
+    start = Number(parameter.get("rangeBegin"), 0.0)
+    end = Number(parameter.get("rangeEnd"), 0.0)
+    divisions = Number(parameter.get("division"), 0.0)
     value = variables.get(name, 0.0) if isinstance(name, str) else 0.0
 
     # 离散参数在范围映射前先取整。
@@ -188,7 +187,7 @@ def _parameter_frame(owner: dict[str, Any], motion: dict[str, Any], variables: d
     return divisions * (value - start) / (end - start)
 
 
-def _select_frame(
+def SelectFrame(
     layer: dict[str, Any], frame: float
 ) -> tuple[dict[str, Any], dict[str, Any], float] | None:
     """选择当前帧对应的关键帧，并准备 type 3 插值对。
@@ -205,7 +204,7 @@ def _select_frame(
     lo, hi = 0, len(frames)
     while lo < hi:
         mid = (lo + hi) // 2
-        if _number(frames[mid].get("time"), 0.0) <= frame:
+        if Number(frames[mid].get("time"), 0.0) <= frame:
             lo = mid + 1
         else:
             hi = mid
@@ -220,15 +219,15 @@ def _select_frame(
         return None
 
     # 只有 type 3 关键帧向下一帧插值，其他类型保持当前值。
-    if index + 1 >= len(frames) or _whole(current.get("type"), 0) != 3:
+    if index + 1 >= len(frames) or Whole(current.get("type"), 0) != 3:
         return first, first, 0.0
 
     following = frames[index + 1]
     second = following.get("content")
     if not isinstance(second, dict):
         return first, first, 0.0
-    start = _number(current.get("time"), 0.0)
-    end = _number(following.get("time"), 0.0)
+    start = Number(current.get("time"), 0.0)
+    end = Number(following.get("time"), 0.0)
     if end <= start:
         return first, first, 0.0
 
@@ -236,17 +235,17 @@ def _select_frame(
     return first, second, fraction
 
 
-def _field(pair: tuple[dict[str, Any], dict[str, Any], float], key: str, default: float) -> float:
+def Field(pair: tuple[dict[str, Any], dict[str, Any], float], key: str, default: float) -> float:
     """读取帧字段并在两个关键帧之间插值。"""
     first, second, fraction = pair
-    a = _number(first.get(key), default)
+    a = Number(first.get(key), default)
     if second is first:
         return a
-    b = _number(second.get(key), default)
-    return _lerp(a, b, fraction)
+    b = Number(second.get(key), default)
+    return Lerp(a, b, fraction)
 
 
-def _frame_icon(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple[str, str]:
+def FrameIcon(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple[str, str]:
     """返回选中帧对中的图集源名和图标名。"""
     first = pair[0]
     src, icon = first.get("src"), first.get("icon")

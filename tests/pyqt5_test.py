@@ -23,7 +23,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QAction, QApplication, QCheckBox, QComboBox, QFileDialog, QLabel
 from PyQt5.QtWidgets import QMainWindow, QMessageBox, QOpenGLWidget, QToolBar
 
-from emote import EmoteGL, EmoteModel, EmoteModelError
+from emote import EmoteModel, EmoteModelError, Model
 
 
 def _surface_format() -> QSurfaceFormat:
@@ -36,7 +36,7 @@ def _surface_format() -> QSurfaceFormat:
 
 
 def _format_stats(stats: tuple[int, int, int, float] | None) -> str:
-    """把 EmoteGL 返回的数值统计信息格式化为状态栏文本。"""
+    """把 Model 返回的数值统计信息格式化为状态栏文本。"""
     if stats is None:
         return "未加载模型"
 
@@ -45,7 +45,7 @@ def _format_stats(stats: tuple[int, int, int, float] | None) -> str:
 
 
 class PyQt5EmoteView(QOpenGLWidget):
-    """只负责 Qt 生命周期和输入事件的薄适配层，绘制全部交给 EmoteGL。"""
+    """只负责 Qt 生命周期和输入事件的薄适配层，绘制全部交给 Model。"""
 
     model_loaded = pyqtSignal(str)
     model_error = pyqtSignal(str)
@@ -59,7 +59,7 @@ class PyQt5EmoteView(QOpenGLWidget):
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.gl = EmoteGL(mesh_segments=mesh_segments)
+        self.gl = Model(mesh_segments=mesh_segments)
         self._last_stats = ""
         self._last_stats_update = 0.0
         self._drag_origin: QPoint | None = None
@@ -77,7 +77,7 @@ class PyQt5EmoteView(QOpenGLWidget):
             self.load_model(model_path)
 
     def load_model(self, path: str | Path) -> EmoteModel:
-        model = self.gl.LoadModel(path)
+        model = self.gl.LoadModelJson(path)
         self._hint.hide()
         self.setCursor(Qt.OpenHandCursor)
         self._sync_timer()
@@ -95,7 +95,11 @@ class PyQt5EmoteView(QOpenGLWidget):
         self.update()
 
     def set_timeline(self, timeline: int | str | None) -> None:
-        self.gl.SetTimeline(timeline)
+        if timeline is None:
+            self.gl.ResetPose()
+        else:
+            label = timeline if isinstance(timeline, str) else self.gl.timelines[int(timeline)].label
+            self.gl.StartMotion(label, 0)
         self._sync_timer()
         self.update()
 
@@ -104,10 +108,21 @@ class PyQt5EmoteView(QOpenGLWidget):
         self.update()
 
     def play_timeline(self, timeline: int | str | None = None, *, restart: bool = True) -> bool:
-        started = self.gl.PlayTimeline(timeline, restart=restart)
+        if self.gl.model is None:
+            return False
+        if timeline is not None:
+            label = timeline if isinstance(timeline, str) else self.gl.timelines[int(timeline)].label
+        elif self.gl.timeline is not None:
+            label = self.gl.timeline.label
+        else:
+            return False
+        if restart or timeline is not None:
+            self.gl.StartMotion(label, 0)
+        else:
+            self.gl.SetPlaying(True)
         self._sync_timer()
         self.update()
-        return started
+        return True
 
     def set_playing(self, playing: bool) -> None:
         self.gl.SetPlaying(playing)
@@ -118,11 +133,11 @@ class PyQt5EmoteView(QOpenGLWidget):
         self.gl.SetSpeed(speed)
 
     def set_variable(self, name: str, value: float) -> None:
-        self.gl.SetParameter(name, value)
+        self.gl.SetParameterValue(name, value)
         self.update()
 
     def clear_variables(self) -> None:
-        self.gl.ClearParameter()
+        self.gl.ResetAllParameters()
         self.update()
 
     def fit_view(self) -> None:
@@ -156,7 +171,7 @@ class PyQt5EmoteView(QOpenGLWidget):
     def _on_tick(self) -> None:
         elapsed = self._clock.nsecsElapsed() / 1_000_000_000.0
         self._clock.restart()
-        changed = self.gl.Advance(min(max(elapsed, 0.0), 0.1))
+        changed = self.gl.UpdateMotion(min(max(elapsed, 0.0), 0.1))
         if changed:
             self.update()
         if not self.gl.is_playing and self._timer.isActive():
@@ -421,9 +436,9 @@ class AssetTests(unittest.TestCase):
         self.assertTrue(model.Evaluate(0.0))
         self.assertTrue(EmoteModel(path, max_depth=64).Evaluate(0.0))
 
-        gl = EmoteGL(max_depth=64)
+        gl = Model(max_depth=64)
         self.assertEqual(gl.max_depth, 64)
-        gl.LoadModel(path)
+        gl.LoadModelJson(path)
         self.assertGreater(gl.draw_calls, 0)
 
 
@@ -450,11 +465,12 @@ class ArchitectureTests(unittest.TestCase):
                 self.assertNotIn(token, source, f"{path} 不应依赖 UI 框架符号 {token}")
 
     def test_emote_gl_inherits_the_graphics_base(self) -> None:
-        from emote import EmoteGL, GLBase
+        from emote import Model
+        from emote.shader import GLBase
 
-        self.assertTrue(issubclass(EmoteGL, GLBase))
+        self.assertTrue(issubclass(Model, GLBase))
         for name in ("Initialize", "Draw", "Release", "Resize", "SetBackground"):
-            self.assertIs(getattr(EmoteGL, name), getattr(GLBase, name))
+            self.assertIs(getattr(Model, name), getattr(GLBase, name))
 
 
 def _content_fraction(image: QImage, background: tuple[int, int, int] = (24, 28, 38)) -> float:
@@ -512,7 +528,7 @@ class PyQt5ViewTests(unittest.TestCase):
         self.view.set_playing(False)
         self.view.load_model(_model_path())
         self.view.set_timeline(None)
-        self.view.gl.ClearParameter()
+        self.view.gl.ResetAllParameters()
         self.view.gl.FitView()
         self.view.set_playing(False)
         self.view.update()
@@ -600,11 +616,11 @@ class RawOpenGLTests(unittest.TestCase):
         framebuffer = QOpenGLFramebufferObject(320, 360)
         self.assertTrue(framebuffer.isValid())
         framebuffer.bind()
-        gl = EmoteGL()
+        gl = Model()
         try:
             gl.Initialize()
             gl.Resize(320, 360, 1.0)
-            gl.LoadModel(_model_path())
+            gl.LoadModelJson(_model_path())
             gl.SetPlaying(False)
             gl.Draw()
             image = framebuffer.toImage()

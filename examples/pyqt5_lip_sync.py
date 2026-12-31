@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import (
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from emote import EmoteGL, EmoteModel
+from emote import EmoteModel, Model
 
 MODEL_PATH = Path(__file__).resolve().with_name("chara.psb")
 _PREFERRED = ("face_mouth_open", "mouth_open")
@@ -77,7 +77,7 @@ def _mouth_first(label: str) -> tuple[int, str]:
 class _LipPreview(QOpenGLWidget):
     def __init__(self) -> None:
         super().__init__()
-        self.emote = EmoteGL(background=(24, 28, 38, 255))
+        self.emote = Model(background=(24, 28, 38, 255))
 
     def initializeGL(self) -> None:
         context = self.context()
@@ -88,7 +88,8 @@ class _LipPreview(QOpenGLWidget):
         self.emote.Resize(width, height, self.devicePixelRatioF())
 
     def paintGL(self) -> None:
-        self.emote.Render()
+        self.emote.Update()
+        self.emote.Draw()
 
     def _release_gl(self) -> None:
         if self.emote.is_initialized:
@@ -158,7 +159,7 @@ class _LipSyncWindow(QMainWindow):
 
     def _load_model(self, path: Path) -> None:
         try:
-            model = self._preview.emote.LoadModel(path)
+            model = self._preview.emote.LoadModelJson(path)
         except (OSError, ValueError) as exc:
             self.statusBar().showMessage(f"无法打开模型：{exc}。可使用「打开模型」重试。")
             return

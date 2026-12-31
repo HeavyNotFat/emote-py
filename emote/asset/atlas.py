@@ -10,6 +10,7 @@ from .psb import PsbDocument, PsbResourceRef
 
 class AtlasError(ValueError):
     """图集图像或图标条目无效时抛出。"""
+    pass
 
 
 @dataclass(frozen=True)
@@ -33,14 +34,14 @@ class Atlas:
     icons: dict[str, Icon]
 
 
-def _number(value: Any, default: float = 0.0) -> float:
+def Number(value: Any, default: float = 0.0) -> float:
     """把 PSB 数值字段读取为浮点数。"""
     if isinstance(value, (int, float)):
         return float(value)
     return default
 
 
-def _whole(value: Any, default: int = 0) -> int:
+def Whole(value: Any, default: int = 0) -> int:
     """把 PSB 数值字段读取为整数。"""
     if isinstance(value, (int, float)):
         return int(value)
@@ -93,8 +94,8 @@ class AtlasCollection:
             if kind not in ("RGBA8", "RGBA"):
                 raise AtlasError(f"The atlas type of image collection '{name}' is not supported (Only RGBA8 is supported)")
 
-            width = _whole(texture.get("width"), 0)
-            height = _whole(texture.get("height"), 0)
+            width = Whole(texture.get("width"), 0)
+            height = Whole(texture.get("height"), 0)
             expected = width * height * 4
             if width <= 0 or height <= 0 or len(chunk) < expected:
                 raise AtlasError(f"Image collection '{name}' pixel length is not same as the size of the atlas")
@@ -109,12 +110,12 @@ class AtlasCollection:
                 if not isinstance(data, dict):
                     continue
                 icons[icon_name] = Icon(
-                    _number(data.get("left"), 0.0),
-                    _number(data.get("top"), 0.0),
-                    _number(data.get("width"), 0.0),
-                    _number(data.get("height"), 0.0),
-                    _number(data.get("originX"), 0.0),
-                    _number(data.get("originY"), 0.0),
+                    Number(data.get("left"), 0.0),
+                    Number(data.get("top"), 0.0),
+                    Number(data.get("width"), 0.0),
+                    Number(data.get("height"), 0.0),
+                    Number(data.get("originX"), 0.0),
+                    Number(data.get("originY"), 0.0),
                 )
 
             atlas_index = len(self.atlases)
@@ -126,7 +127,7 @@ class AtlasCollection:
         if not self.atlases:
             raise AtlasError("PSB have not decryptable RGBA8 image collections")
 
-    def _find(self, source: str, name: str) -> tuple[int, Icon] | None:
+    def Find(self, source: str, name: str) -> tuple[int, Icon] | None:
         """查找图标切片。先按 source 匹配，找不到时再按图标名在其他图集中回退查找。
 
         :param source: PSB 图集源名
@@ -144,5 +145,3 @@ class AtlasCollection:
             return fallback, self.atlases[fallback].icons[name]
 
         return None
-
-    Find = _find

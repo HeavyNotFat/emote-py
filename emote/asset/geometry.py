@@ -6,13 +6,13 @@ from typing import Any, TypeVar
 
 import numpy as np
 
-from .motion import _lerp, _number, _whole
+from .motion import Lerp, Number, Whole
 
 _Coordinate = TypeVar("_Coordinate", float, np.ndarray)
 
 
 @dataclass(frozen=True)
-class _Channels:
+class Channels:
     """构造矩阵前的局部变换通道。"""
     angle: float = 0.0
     scale_x: float = 1.0
@@ -23,11 +23,11 @@ class _Channels:
     flip_y: bool = False
 
 
-_NEUTRAL_CHANNELS = _Channels()
+NEUTRAL_CHANNELS = Channels()
 
 
 @dataclass(frozen=True)
-class _Transform:
+class Transform:
     """累积的平移、仿射矩阵、深度和透明度。"""
     a: float = 1.0
     b: float = 0.0
@@ -37,7 +37,7 @@ class _Transform:
     y: float = 0.0
     z: float = 0.0
     opacity: float = 1.0
-    channels: _Channels = _NEUTRAL_CHANNELS
+    channels: Channels = NEUTRAL_CHANNELS
 
     def point(self, u: _Coordinate, v: _Coordinate) -> tuple[_Coordinate, _Coordinate]:
         """将局部点或网格坐标变换到世界空间。
@@ -50,7 +50,7 @@ class _Transform:
 
 
 @dataclass(frozen=True)
-class _Bounds:
+class Bounds:
     """图层像素边界及其原点偏移。"""
     width: float
     height: float
@@ -59,12 +59,12 @@ class _Bounds:
 
 
 @dataclass
-class _Deformer:
+class Deformer:
     """沿图层网格链连接的贝塞尔变形器。"""
-    rest: _Transform
-    bounds: _Bounds
+    rest: Transform
+    bounds: Bounds
     placed: np.ndarray
-    parent: _Deformer | None
+    parent: Deformer | None
     active: bool
     rigid_to_parent: bool
     matrix: np.ndarray = field(init=False, repr=False)
@@ -83,7 +83,7 @@ class _Deformer:
             self.inverse = (d / determinant, -c / determinant, -b / determinant,
                             a / determinant, self.rest.x, self.rest.y)
 
-    def warp_points(self, points: np.ndarray) -> np.ndarray:
+    def WarpPoints(self, points: np.ndarray) -> np.ndarray:
         """通过该贝塞尔变形器扭曲点集。
 
         :param points: 图元空间的 (N, 2) 数组
@@ -108,91 +108,91 @@ class _Deformer:
 
 
 @dataclass
-class _LayerMesh:
+class LayerMesh:
     """遍历期间与子图层共享的网格状态。"""
-    direct_parent: _LayerMesh | None
-    inherited: _Deformer | None
+    direct_parent: LayerMesh | None
+    inherited: Deformer | None
     combine: bool
     rigid_to_parent: bool
     normalized: np.ndarray | None = None
-    link: _Deformer | None = None
+    link: Deformer | None = None
     active: bool = False
 
-    def child_chain(self) -> _Deformer | None:
+    def ChildChain(self) -> Deformer | None:
         """返回传递给子图层的变形链。"""
         return self.link if self.link is not None else self.inherited
 
 
-def _layer_channels(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple[list[float], float, _Channels]:
+def LayerChannels(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple[list[float], float, Channels]:
     """从选中帧对读取位置、透明度和变换通道。"""
     first, second, fraction = pair
     a = first.get("coord") or []
 
     if second is first:
         position = [
-            _number(a[index], 0.0) if index < len(a) else 0.0 for index in range(3)
+            Number(a[index], 0.0) if index < len(a) else 0.0 for index in range(3)
         ]
-        channels = _Channels(
-            angle=_number(first.get("angle"), 0.0),
-            scale_x=_number(first.get("zx"), 1.0),
-            scale_y=_number(first.get("zy"), 1.0),
-            slant_x=_number(first.get("sx"), 0.0),
-            slant_y=_number(first.get("sy"), 0.0),
+        channels = Channels(
+            angle=Number(first.get("angle"), 0.0),
+            scale_x=Number(first.get("zx"), 1.0),
+            scale_y=Number(first.get("zy"), 1.0),
+            slant_x=Number(first.get("sx"), 0.0),
+            slant_y=Number(first.get("sy"), 0.0),
             flip_x=bool(first.get("fx")),
             flip_y=bool(first.get("fy")),
         )
-        opacity = min(255.0, max(0.0, _number(first.get("opa"), 255.0))) / 255.0
+        opacity = min(255.0, max(0.0, Number(first.get("opa"), 255.0))) / 255.0
         return position, opacity, channels
 
     b = second.get("coord")
     position = []
     for index in range(3):
-        start = _number(a[index] if index < len(a) else 0, 0.0)
-        end = _number(b[index] if isinstance(b, list) and index < len(b) else start, start)
-        position.append(_lerp(start, end, fraction))
+        start = Number(a[index] if index < len(a) else 0, 0.0)
+        end = Number(b[index] if isinstance(b, list) and index < len(b) else start, start)
+        position.append(Lerp(start, end, fraction))
 
     # 角度沿最短路径跨越 0/360 边界。
-    angle = _number(first.get("angle"), 0.0)
-    angle_b = _number(second.get("angle"), 0.0)
+    angle = Number(first.get("angle"), 0.0)
+    angle_b = Number(second.get("angle"), 0.0)
     if angle_b - angle > 180.0:
         angle_b -= 360.0
     elif angle - angle_b > 180.0:
         angle_b += 360.0
-    angle = _lerp(angle, angle_b, fraction)
+    angle = Lerp(angle, angle_b, fraction)
     if angle < 0:
         angle += 360.0
     elif angle >= 360.0:
         angle -= 360.0
 
-    zx_a, zx_b = _number(first.get("zx"), 1.0), _number(second.get("zx"), 1.0)
-    zy_a, zy_b = _number(first.get("zy"), 1.0), _number(second.get("zy"), 1.0)
-    slant_a, slant_b = _number(first.get("sx"), 0.0), _number(second.get("sx"), 0.0)
-    slant_c, slant_d = _number(first.get("sy"), 0.0), _number(second.get("sy"), 0.0)
-    opacity = min(255.0, max(0.0, _lerp(
-        _number(first.get("opa"), 255.0), _number(second.get("opa"), 255.0), fraction
+    zx_a, zx_b = Number(first.get("zx"), 1.0), Number(second.get("zx"), 1.0)
+    zy_a, zy_b = Number(first.get("zy"), 1.0), Number(second.get("zy"), 1.0)
+    slant_a, slant_b = Number(first.get("sx"), 0.0), Number(second.get("sx"), 0.0)
+    slant_c, slant_d = Number(first.get("sy"), 0.0), Number(second.get("sy"), 0.0)
+    opacity = min(255.0, max(0.0, Lerp(
+        Number(first.get("opa"), 255.0), Number(second.get("opa"), 255.0), fraction
     ))) / 255.0
-    channels = _Channels(
+    channels = Channels(
         angle=angle,
-        scale_x=_lerp(zx_a, zx_b, fraction),
-        scale_y=_lerp(zy_a, zy_b, fraction),
-        slant_x=_lerp(slant_a, slant_b, fraction),
-        slant_y=_lerp(slant_c, slant_d, fraction),
+        scale_x=Lerp(zx_a, zx_b, fraction),
+        scale_y=Lerp(zy_a, zy_b, fraction),
+        slant_x=Lerp(slant_a, slant_b, fraction),
+        slant_y=Lerp(slant_c, slant_d, fraction),
         flip_x=bool(first.get("fx")),
         flip_y=bool(first.get("fy")),
     )
     return position, opacity, channels
 
 
-def _layer_matrix(channels: _Channels, layer: dict[str, Any]) -> tuple[float, float, float, float]:
+def LayerMatrix(channels: Channels, layer: dict[str, Any]) -> tuple[float, float, float, float]:
     """按图层 transformOrder 构造 2x2 变换矩阵。"""
-    if channels == _NEUTRAL_CHANNELS:
+    if channels == NEUTRAL_CHANNELS:
         return 1.0, 0.0, 0.0, 1.0
 
     a, b, c, d = 1.0, 0.0, 0.0, 1.0
     order = layer.get("transformOrder") or [0, 3, 2, 1]
 
     for raw in order[:4]:
-        op = _whole(raw, 0)
+        op = Whole(raw, 0)
         old_a, old_b, old_c, old_d = a, b, c, d
         if op == 0:
             if channels.flip_x:
@@ -219,22 +219,22 @@ def _layer_matrix(channels: _Channels, layer: dict[str, Any]) -> tuple[float, fl
     return float(a), float(b), float(c), float(d)
 
 
-def _apply_transform(
-    parent: _Transform,
+def ApplyTransform(
+    parent: Transform,
     layer: dict[str, Any],
     inheritance: int,
     position: list[float],
     opacity: float,
-    own: _Channels,
-) -> _Transform:
+    own: Channels,
+) -> Transform:
     """解析继承掩码并返回该图层累积后的变换。"""
     px, py = parent.point(position[0], position[1])
     inherit_matrix = (inheritance & 0x1FC) == 0x1FC
     if inheritance & 0x400:
         opacity *= parent.opacity
 
-    if inherit_matrix and own == _NEUTRAL_CHANNELS:
-        return _Transform(
+    if inherit_matrix and own == NEUTRAL_CHANNELS:
+        return Transform(
             parent.a, parent.b, parent.c, parent.d, px, py,
             parent.z + position[2], opacity, parent.channels,
         )
@@ -247,8 +247,8 @@ def _apply_transform(
     scale_y = own.scale_y * inherited.scale_y if inheritance & 64 else own.scale_y
     slant_x = own.slant_x + inherited.slant_x if inheritance & 128 else own.slant_x
     slant_y = own.slant_y + inherited.slant_y if inheritance & 256 else own.slant_y
-    combined = _Channels(angle, scale_x, scale_y, slant_x, slant_y, flip_x, flip_y)
-    a, b, c, d = _layer_matrix(own if inherit_matrix else combined, layer)
+    combined = Channels(angle, scale_x, scale_y, slant_x, slant_y, flip_x, flip_y)
+    a, b, c, d = LayerMatrix(own if inherit_matrix else combined, layer)
 
     if inherit_matrix:
         pa, pb, pc, pd = parent.a, parent.b, parent.c, parent.d
@@ -259,11 +259,11 @@ def _apply_transform(
             pb * c + pd * d,
         )
 
-    return _Transform(float(a), float(b), float(c), float(d), px, py, parent.z + position[2], opacity, combined)
+    return Transform(float(a), float(b), float(c), float(d), px, py, parent.z + position[2], opacity, combined)
 
 
 @cache
-def _grid_topology(
+def GridTopology(
     segments: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """返回缓存的网格坐标、三角形索引和贝塞尔权重。"""
@@ -294,7 +294,7 @@ def _grid_topology(
     return u_grid, v_grid, flat_uv, triangle_indices, weights
 
 
-def _bezier_grid(patch: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def BezierGrid(patch: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """在规则网格上计算 4x4 三次贝塞尔曲面片。"""
     matrix = np.asarray(patch, dtype=np.float64).reshape(4, 4, 2)
 
@@ -303,14 +303,14 @@ def _bezier_grid(patch: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np
     return x, y
 
 
-_IDENTITY_PATCH = np.array(
+IDENTITY_PATCH = np.array(
     [(index % 4) / 3.0 if component == 0 else (index // 4) / 3.0
      for index in range(16) for component in (0, 1)],
     dtype=np.float64,
 )
 
 
-def _mesh_patch(pair: tuple[dict[str, Any], dict[str, Any], float]) -> np.ndarray | None:
+def MeshPatch(pair: tuple[dict[str, Any], dict[str, Any], float]) -> np.ndarray | None:
     """读取并插值帧对中的 16 个贝塞尔控制点。"""
     first, second, fraction = pair
     mesh_a = first.get("mesh")
@@ -329,16 +329,16 @@ def _mesh_patch(pair: tuple[dict[str, Any], dict[str, Any], float]) -> np.ndarra
     if raw_a is None and raw_b is None:
         return None
 
-    patch_a = np.asarray(raw_a[:32] if raw_a is not None else _IDENTITY_PATCH, dtype=np.float64)
+    patch_a = np.asarray(raw_a[:32] if raw_a is not None else IDENTITY_PATCH, dtype=np.float64)
     if second is first:
         return patch_a
 
-    patch_b = np.asarray(raw_b[:32] if raw_b is not None else _IDENTITY_PATCH, dtype=np.float64)
-    return _lerp(patch_a, patch_b, fraction)
+    patch_b = np.asarray(raw_b[:32] if raw_b is not None else IDENTITY_PATCH, dtype=np.float64)
+    return Lerp(patch_a, patch_b, fraction)
 
 
 @cache
-def _blank_bounds(descriptor: str) -> _Bounds | None:
+def BlankBounds(descriptor: str) -> Bounds | None:
     """从空白图标描述字符串解析布局边界。"""
     # 空白图标只占布局位置：格式为 width:height:originX:originY。
     parts = descriptor.split(":")
@@ -352,10 +352,10 @@ def _blank_bounds(descriptor: str) -> _Bounds | None:
     if width <= 0 or height <= 0:
         return None
 
-    return _Bounds(width, height, origin_x, origin_y)
+    return Bounds(width, height, origin_x, origin_y)
 
 
-def _combine_parent_meshes(layer_mesh: _LayerMesh, patch: np.ndarray) -> np.ndarray:
+def CombineParentMeshes(layer_mesh: LayerMesh, patch: np.ndarray) -> np.ndarray:
     """合并活跃父级曲面片，并把已合并父级移出变形链。"""
     direct_parent = layer_mesh.direct_parent
 
@@ -365,7 +365,7 @@ def _combine_parent_meshes(layer_mesh: _LayerMesh, patch: np.ndarray) -> np.ndar
             if layer_mesh.inherited is not None and layer_mesh.inherited is direct_parent.link:
                 layer_mesh.inherited = layer_mesh.inherited.parent
 
-            patch = direct_parent.normalized + patch - _IDENTITY_PATCH
+            patch = direct_parent.normalized + patch - IDENTITY_PATCH
 
         if not direct_parent.combine:
             break
@@ -375,7 +375,7 @@ def _combine_parent_meshes(layer_mesh: _LayerMesh, patch: np.ndarray) -> np.ndar
     return patch
 
 
-def _rigid_tail(layer_mesh: _LayerMesh) -> _Deformer | None:
+def RigidTail(layer_mesh: LayerMesh) -> Deformer | None:
     """找到仅移动图层锚点的尾段起点。"""
     boundary = layer_mesh.inherited
 
@@ -389,9 +389,9 @@ def _rigid_tail(layer_mesh: _LayerMesh) -> _Deformer | None:
     return boundary
 
 
-def _deform_points(
+def DeformPoints(
     points: np.ndarray,
-    layer_mesh: _LayerMesh,
+    layer_mesh: LayerMesh,
     anchor: tuple[float, float],
 ) -> np.ndarray:
     """沿活跃变形链扭曲点，并应用刚性尾段修正。
@@ -405,13 +405,13 @@ def _deform_points(
     if parent is None:
         return points
 
-    tail = _rigid_tail(layer_mesh)
-    link: _Deformer | None = parent
+    tail = RigidTail(layer_mesh)
+    link: Deformer | None = parent
 
     # 先沿变形链处理到刚性边界。
     while link is not None and link is not tail:
         if link.active:
-            points = link.warp_points(points)
+            points = link.WarpPoints(points)
         link = link.parent
 
     if tail is None:
@@ -422,14 +422,14 @@ def _deform_points(
     link = parent
     while link is not None and link is not tail:
         if link.active:
-            start = link.warp_points(start)
+            start = link.WarpPoints(start)
         link = link.parent
 
     target = start
     link = tail
     while link is not None:
         if link.active:
-            target = link.warp_points(target)
+            target = link.WarpPoints(target)
         link = link.parent
 
     return points + (target - start)

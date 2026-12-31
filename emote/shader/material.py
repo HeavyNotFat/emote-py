@@ -6,30 +6,30 @@ from dataclasses import dataclass
 import numpy as np
 from OpenGL import GL
 
-from ..asset._sampling import _sample_alpha
+from ..asset.sampling import SampleAlpha
 
 _RECT = tuple[float, float, float, float]
 _WHITE = (1.0, 1.0, 1.0, 1.0)
 
 
 @dataclass(frozen=True, eq=False)
-class _AlphaMask:
+class AlphaMask:
     pixels: np.ndarray
     rect: _RECT | None
 
-    def _bounds(self, width: int, height: int) -> _RECT:
+    def Bounds(self, width: int, height: int) -> _RECT:
         return self.rect or (0.0, 0.0, float(width), float(height))
 
 
-class _Material:
+class Material:
     def __init__(self) -> None:
         self._color = _WHITE
-        self._mask: _AlphaMask | None = None
-        self._uploaded_mask: _AlphaMask | None = None
+        self._mask: AlphaMask | None = None
+        self._uploaded_mask: AlphaMask | None = None
         self._texture = 0
         self._color_location = self._sampler_location = self._rect_location = -1
 
-    def _set_color(self, color: tuple[float, ...] | None) -> None:
+    def SetColor(self, color: tuple[float, ...] | None) -> None:
         if color is None:
             self._color = _WHITE
             return
@@ -42,7 +42,7 @@ class _Material:
         r, g, b, a = values
         self._color = (r / 255, g / 255, b / 255, a / 255)
 
-    def _set_mask(self, image: np.ndarray | None, rect: _RECT | None) -> None:
+    def SetMask(self, image: np.ndarray | None, rect: _RECT | None) -> None:
         if image is None:
             self._mask = None
             return
@@ -61,25 +61,25 @@ class _Material:
         pixels = alpha.astype(np.uint8, order="C", copy=True)
         if alpha.dtype == np.bool_:
             pixels *= 255
-        self._mask = _AlphaMask(pixels, rect)
+        self._mask = AlphaMask(pixels, rect)
 
-    def _alpha_at(self, x: float, y: float, width: int, height: int) -> float:
+    def AlphaAt(self, x: float, y: float, width: int, height: int) -> float:
         alpha = self._color[3]
         if self._mask is None or alpha == 0.0:
             return alpha
 
-        left, top, mask_width, mask_height = self._mask._bounds(width, height)
+        left, top, mask_width, mask_height = self._mask.Bounds(width, height)
         u, v = (x - left) / mask_width, (y - top) / mask_height
         if not (0.0 <= u < 1.0 and 0.0 <= v < 1.0):
             return 0.0
-        return alpha * float(_sample_alpha(self._mask.pixels, u, v))
+        return alpha * float(SampleAlpha(self._mask.pixels, u, v))
 
-    def _initialize(self, program: int) -> None:
+    def Initialize(self, program: int) -> None:
         self._color_location = GL.glGetUniformLocation(program, "u_color")
         self._sampler_location = GL.glGetUniformLocation(program, "u_mask")
         self._rect_location = GL.glGetUniformLocation(program, "u_mask_rect")
 
-    def _bind(self, width: int, height: int) -> None:
+    def Bind(self, width: int, height: int) -> None:
         if self._color_location >= 0:
             GL.glUniform4f(self._color_location, *self._color)
         if self._rect_location < 0:
@@ -87,10 +87,10 @@ class _Material:
 
         if self._mask is None:
             GL.glUniform4f(self._rect_location, 0.0, 0.0, 0.0, 0.0)
-            self._release()
+            self.Release()
             return
 
-        GL.glUniform4f(self._rect_location, *self._mask._bounds(width, height))
+        GL.glUniform4f(self._rect_location, *self._mask.Bounds(width, height))
         GL.glUniform1i(self._sampler_location, 1)
         GL.glActiveTexture(GL.GL_TEXTURE1)
         try:
@@ -110,7 +110,7 @@ class _Material:
             GL.glActiveTexture(GL.GL_TEXTURE0)
 
     @staticmethod
-    def _upload_mask(mask: _AlphaMask) -> None:
+    def _upload_mask(mask: AlphaMask) -> None:
         height, width = mask.pixels.shape
         state = (
             (GL.GL_UNPACK_ALIGNMENT, 1),
@@ -130,13 +130,13 @@ class _Material:
             for parameter, value in saved:
                 GL.glPixelStorei(parameter, value)
 
-    def _unbind(self) -> None:
+    def Unbind(self) -> None:
         if self._texture:
             GL.glActiveTexture(GL.GL_TEXTURE1)
             GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
             GL.glActiveTexture(GL.GL_TEXTURE0)
 
-    def _release(self) -> None:
+    def Release(self) -> None:
         if self._texture:
             GL.glDeleteTextures([self._texture])
             self._texture = 0

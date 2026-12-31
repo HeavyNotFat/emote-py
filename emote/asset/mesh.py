@@ -7,13 +7,13 @@ from typing import Any
 import numpy as np
 
 from .atlas import Atlas, AtlasCollection, AtlasError, Icon
-from .geometry import _IDENTITY_PATCH, _apply_transform, _bezier_grid, _blank_bounds, _Bounds
-from .geometry import _combine_parent_meshes, _deform_points, _Deformer, _grid_topology
-from .geometry import _layer_channels, _LayerMesh, _mesh_patch, _Transform
+from .geometry import IDENTITY_PATCH, ApplyTransform, BezierGrid, BlankBounds, Bounds
+from .geometry import CombineParentMeshes, DeformPoints, Deformer, GridTopology
+from .geometry import LayerChannels, LayerMesh, MeshPatch, Transform
 from .motion import (
-    EmoteModelError, Timeline, _field, _frame_icon, _number, _parameter_frame, _select_frame, _whole,
+    EmoteModelError, Timeline, Field, FrameIcon, Number, ParameterFrame, SelectFrame, Whole,
 )
-from .psb import PsbDocument, PsbError, ReadPsb as _read_psb
+from .psb import PsbDocument, PsbError, ReadPsb
 
 DEFAULT_MAX_DEPTH = 256
 
@@ -69,7 +69,7 @@ class EmoteModel:
         if self.max_depth < 1:
             raise ValueError("max_depth must be at least 1")
         try:
-            self.document: PsbDocument = _read_psb(self.path)
+            self.document: PsbDocument = ReadPsb(self.path)
         except (OSError, PsbError) as exc:
             raise EmoteModelError(f"cannot read PSB: {exc}") from exc
 
@@ -136,15 +136,15 @@ class EmoteModel:
                     if not isinstance(key, dict):
                         continue
 
-                    time = _number(key.get("time"), 0.0)
+                    time = Number(key.get("time"), 0.0)
                     track_end = max(track_end, time)
                     content = key.get("content")
                     if isinstance(content, dict):
                         values.append((
                             time,
-                            _number(content.get("value"), 0.0),
-                            _whole(key.get("type"), 0),
-                            _number(content.get("easing"), 0.0),
+                            Number(content.get("value"), 0.0),
+                            Whole(key.get("type"), 0),
+                            Number(content.get("easing"), 0.0),
                         ))
 
                 end_frame = max(end_frame, track_end)
@@ -154,9 +154,9 @@ class EmoteModel:
 
             self.timelines.append(Timeline(
                 entry["label"],
-                _number(entry.get("lastTime"), 0.0),
-                _number(entry.get("loopBegin"), 0.0),
-                _number(entry.get("loopEnd"), 0.0),
+                Number(entry.get("lastTime"), 0.0),
+                Number(entry.get("loopBegin"), 0.0),
+                Number(entry.get("loopEnd"), 0.0),
                 bool(entry.get("diff")),
                 tracks,
                 end_frame,
@@ -172,14 +172,14 @@ class EmoteModel:
         if isinstance(profile, dict):
             marker = profile.get("pixelMarker")
             if isinstance(marker, dict):
-                left, top = _number(marker.get("boundsLeft"), 0.0), _number(marker.get("boundsTop"), 0.0)
-                right, bottom = _number(marker.get("boundsRight"), 0.0), _number(marker.get("boundsBottom"), 0.0)
+                left, top = Number(marker.get("boundsLeft"), 0.0), Number(marker.get("boundsTop"), 0.0)
+                right, bottom = Number(marker.get("boundsRight"), 0.0), Number(marker.get("boundsBottom"), 0.0)
                 if right > left and bottom > top:
                     return left, top, right, bottom
 
         screen = self._root.get("screenSize")
         if isinstance(screen, dict):
-            width, height = _number(screen.get("width"), 0.0), _number(screen.get("height"), 0.0)
+            width, height = Number(screen.get("width"), 0.0), Number(screen.get("height"), 0.0)
             if width > 0 and height > 0:
                 return -width / 2.0, -height / 2.0, width / 2.0, height / 2.0
 
@@ -198,7 +198,7 @@ class EmoteModel:
         motion = motions.get(name)
         return motion if isinstance(motion, dict) else None
 
-    def _timeline_index(self, label: str | None = None) -> int | None:
+    def TimelineIndex(self, label: str | None = None) -> int | None:
         """返回时间轴标签对应的索引。
 
         :param label: 时间轴标签或 None
@@ -214,7 +214,7 @@ class EmoteModel:
 
         raise EmoteModelError(f"timeline not found: {label}")
 
-    def _compute_parameters(
+    def ComputeParameters(
         self,
         timeline_index: int | None,
         timeline_frame: float,
@@ -230,11 +230,11 @@ class EmoteModel:
         result = {str(name): float(value) for name, value in (parameters or {}).items()}
         if timeline_index is not None:
             timeline = self.timelines[timeline_index]
-            timeline._apply_to(result, timeline_frame)
+            timeline.ApplyTo(result, timeline_frame)
 
         return result
 
-    def _evaluate(
+    def Evaluate(
         self,
         base_frame: float,
         *,
@@ -253,11 +253,11 @@ class EmoteModel:
         :returns: 按深度和优先级排序的绘制项
         """
         evaluation = _Evaluation(
-            self._compute_parameters(timeline_index, timeline_frame, parameters), anchors
+            self.ComputeParameters(timeline_index, timeline_frame, parameters), anchors
         )
 
         self._visit_motion(
-            self.base_chara, self.base_motion, base_frame, _Transform(), None, evaluation, depth=0
+            self.base_chara, self.base_motion, base_frame, Transform(), None, evaluation, depth=0
         )
 
         draws = evaluation.draws
@@ -276,7 +276,7 @@ class EmoteModel:
         """
         content = None
         for key in motion.get("priority") or []:
-            if _number(key.get("time"), 0.0) <= frame:
+            if Number(key.get("time"), 0.0) <= frame:
                 value = key.get("content")
                 content = value if isinstance(value, list) else None
             else:
@@ -285,15 +285,15 @@ class EmoteModel:
         if content is None:
             return None
 
-        return [_whole(value, -1) for value in content]
+        return [Whole(value, -1) for value in content]
 
     def _visit_motion(
         self,
         chara: str,
         name: str,
         frame: float,
-        parent: _Transform,
-        parent_mesh: _LayerMesh | None,
+        parent: Transform,
+        parent_mesh: LayerMesh | None,
         evaluation: _Evaluation,
         depth: int,
     ) -> None:
@@ -307,7 +307,7 @@ class EmoteModel:
         if motion is None:
             raise EmoteModelError(f"child motion not found: {chara}/{name}")
 
-        frame = _parameter_frame(motion, motion, evaluation.parameters, frame)
+        frame = ParameterFrame(motion, motion, evaluation.parameters, frame)
         priority = self._priority_at(motion, frame)
         groups: list[tuple[int, int]] | None = None
         if priority:
@@ -337,8 +337,8 @@ class EmoteModel:
         self,
         layer: dict[str, Any],
         scope: _MotionScope,
-        parent: _Transform,
-        parent_mesh: _LayerMesh | None,
+        parent: Transform,
+        parent_mesh: LayerMesh | None,
         evaluation: _Evaluation,
         depth: int,
     ) -> None:
@@ -349,17 +349,17 @@ class EmoteModel:
             )
 
         start = len(evaluation.draws)
-        frame = _parameter_frame(layer, scope.motion, evaluation.parameters, scope.frame)
-        pair = _select_frame(layer, frame)
+        frame = ParameterFrame(layer, scope.motion, evaluation.parameters, scope.frame)
+        pair = SelectFrame(layer, frame)
 
         if pair is not None:
-            inheritance = _whole(layer.get("inheritMask"), 0x7FC)
-            if _whole(layer.get("coordinate"), 0) not in (0, 1):
+            inheritance = Whole(layer.get("inheritMask"), 0x7FC)
+            if Whole(layer.get("coordinate"), 0) not in (0, 1):
                 raise EmoteModelError("unsupported E-mote coordinate mode")
 
-            position, local_opacity, own_channels = _layer_channels(pair)
-            current = _apply_transform(parent, layer, inheritance, position, local_opacity, own_channels)
-            layer_type = _whole(layer.get("type"), 0)
+            position, local_opacity, own_channels = LayerChannels(pair)
+            current = ApplyTransform(parent, layer, inheritance, position, local_opacity, own_channels)
+            layer_type = Whole(layer.get("type"), 0)
             if evaluation.anchors is not None:
                 label = layer.get("label")
                 if isinstance(label, str) and label:
@@ -368,8 +368,8 @@ class EmoteModel:
             if not inheritance & 0x00400000:
                 parent = current
 
-            inherited = parent_mesh.child_chain() if parent_mesh is not None else None
-            mesh_layer = _LayerMesh(
+            inherited = parent_mesh.ChildChain() if parent_mesh is not None else None
+            mesh_layer = LayerMesh(
                 direct_parent=parent_mesh,
                 inherited=inherited,
                 combine=bool(layer.get("meshCombine")),
@@ -383,9 +383,9 @@ class EmoteModel:
             elif layer_type == 3:
                 motion_ref = pair[0].get("motion")
                 time_offset = (
-                    _number(motion_ref.get("timeOffset"), 0.0) if isinstance(motion_ref, dict) else 0.0
+                    Number(motion_ref.get("timeOffset"), 0.0) if isinstance(motion_ref, dict) else 0.0
                 )
-                source, icon = _frame_icon(pair)
+                source, icon = FrameIcon(pair)
                 if source and icon:
                     self._visit_motion(
                         source, icon, time_offset, parent, mesh_layer, evaluation, depth + 1
@@ -395,8 +395,8 @@ class EmoteModel:
 
             if mesh_layer.link is None and mesh_layer.rigid_to_parent:
                 # 即使该图层没有曲面片，子图层仍需识别刚性边界。
-                mesh_layer.link = _Deformer(
-                    _Transform(), _Bounds(1.0, 1.0, 0.0, 0.0), _IDENTITY_PATCH,
+                mesh_layer.link = Deformer(
+                    Transform(), Bounds(1.0, 1.0, 0.0, 0.0), IDENTITY_PATCH,
                     parent=mesh_layer.inherited, active=False, rigid_to_parent=True,
                 )
             parent_mesh = mesh_layer
@@ -413,54 +413,54 @@ class EmoteModel:
         self,
         layer: dict[str, Any],
         pair: tuple[dict[str, Any], dict[str, Any], float],
-        transform: _Transform,
-        mesh_layer: _LayerMesh,
+        transform: Transform,
+        mesh_layer: LayerMesh,
         evaluation: _Evaluation,
         *,
         emit_draw: bool,
     ) -> None:
         """更新精灵图层的网格；仅可绘制的图层追加绘制项。"""
-        source, icon_name = _frame_icon(pair)
+        source, icon_name = FrameIcon(pair)
         if not source or not icon_name:
             return
 
-        patch = _mesh_patch(pair)
-        mesh_type = _whole(layer.get("meshTransform"), 0)
-        flags = _whole(layer.get("meshSyncChildMask"), 0)
+        patch = MeshPatch(pair)
+        mesh_type = Whole(layer.get("meshTransform"), 0)
+        flags = Whole(layer.get("meshSyncChildMask"), 0)
         atlas_index = -1
         icon: Icon | None = None
-        bounds: _Bounds | None = None
+        bounds: Bounds | None = None
 
         if source == "blank":
             if patch is not None:
-                bounds = _blank_bounds(icon_name)
+                bounds = BlankBounds(icon_name)
         else:
-            found = self._atlas_collection._find(source, icon_name)
+            found = self._atlas_collection.Find(source, icon_name)
             if found is not None:
                 atlas_index, icon = found
                 if icon.width > 0 and icon.height > 0:
-                    bounds = _Bounds(icon.width, icon.height, icon.origin_x, icon.origin_y)
+                    bounds = Bounds(icon.width, icon.height, icon.origin_x, icon.origin_y)
 
         if bounds is None:
             return
 
-        bounds = _Bounds(
+        bounds = Bounds(
             bounds.width,
             bounds.height,
-            bounds.origin_x + _field(pair, "ox", 0.0),
-            bounds.origin_y + _field(pair, "oy", 0.0),
+            bounds.origin_x + Field(pair, "ox", 0.0),
+            bounds.origin_y + Field(pair, "oy", 0.0),
         )
 
         placed_patch = patch
-        raw_effect = patch is not None and float(np.max(np.abs(patch - _IDENTITY_PATCH))) > 1e-5
+        raw_effect = patch is not None and float(np.max(np.abs(patch - IDENTITY_PATCH))) > 1e-5
 
         if patch is not None and mesh_type == 1 and flags & 8 and transform.opacity > 0:
             previous_inherited = mesh_layer.inherited
 
             if mesh_layer.combine:
-                placed_patch = _combine_parent_meshes(mesh_layer, patch)
+                placed_patch = CombineParentMeshes(mesh_layer, patch)
 
-            if float(np.max(np.abs(placed_patch - _IDENTITY_PATCH))) <= 1e-5:
+            if float(np.max(np.abs(placed_patch - IDENTITY_PATCH))) <= 1e-5:
                 # 恒等网格跳过变形链，避免每帧做无意义的贝塞尔求值。
                 mesh_layer.inherited = previous_inherited
                 placed_patch = patch
@@ -472,7 +472,7 @@ class EmoteModel:
                 local_y = control[:, 1] * bounds.height - bounds.origin_y
                 placed = np.empty(32, dtype=np.float64)
                 placed[0::2], placed[1::2] = transform.point(local_x, local_y)
-                mesh_layer.link = _Deformer(
+                mesh_layer.link = Deformer(
                     rest=transform,
                     bounds=bounds,
                     placed=placed,
@@ -495,11 +495,11 @@ class EmoteModel:
         else:
             segments = 1
 
-        u_grid, v_grid, flat_uv, triangle_indices, weights = _grid_topology(segments)
+        u_grid, v_grid, flat_uv, triangle_indices, weights = GridTopology(segments)
 
         if bent:
             assert placed_patch is not None
-            warped_u, warped_v = _bezier_grid(placed_patch, weights)
+            warped_u, warped_v = BezierGrid(placed_patch, weights)
         else:
             warped_u, warped_v = u_grid, v_grid
 
@@ -510,7 +510,7 @@ class EmoteModel:
         points = np.ascontiguousarray(
             np.stack((world_x.reshape(-1), world_y.reshape(-1)), axis=-1), dtype=np.float64
         )
-        points = _deform_points(points, mesh_layer, (transform.x, transform.y))
+        points = DeformPoints(points, mesh_layer, (transform.x, transform.y))
 
         # UV 数组只取决于图集页、图标和解析出的细分数。
         atlas = self.atlases[atlas_index]
@@ -544,7 +544,7 @@ class EmoteModel:
         evaluation.priorities.append(len(evaluation.priorities))
 
     @staticmethod
-    def _unscaled_bounds(draws: list[DrawItem]) -> tuple[float, float, float, float] | None:
+    def UnscaledBounds(draws: list[DrawItem]) -> tuple[float, float, float, float] | None:
         """返回绘制列表的模型空间边界。
 
         :param draws: 已求值的绘制项
@@ -556,8 +556,3 @@ class EmoteModel:
         boxes = [(float(item.vertices[:, 0].min()), float(item.vertices[:, 1].min()),
                   float(item.vertices[:, 0].max()), float(item.vertices[:, 1].max())) for item in draws]
         return min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
-
-    TimelineIndex = _timeline_index
-    ComputeParameters = _compute_parameters
-    Evaluate = _evaluate
-    UnscaledBounds = _unscaled_bounds
