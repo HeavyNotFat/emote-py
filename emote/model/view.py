@@ -6,6 +6,18 @@ from .base import ModelBase
 
 
 class ViewMixin(ModelBase):
+    @property
+    def scale_x(self) -> float:
+        return self._scale_x
+
+    @property
+    def scale_y(self) -> float:
+        return self._scale_y
+
+    @property
+    def offset(self) -> tuple[float, float]:
+        return self._pan[0], self._pan[1]
+
     @staticmethod
     def _positive_scale(value: float) -> float:
         value = float(value)

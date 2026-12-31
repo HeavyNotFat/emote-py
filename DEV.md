@@ -40,8 +40,9 @@ emote-py/
 │     │  └─ system.py      PhysicsSystem 调度与输出
 │     ├─ sensor/           指针跟随与模型命中
 │     ├─ lip_sync.py       异步 PCM 包络与口型推进
-│     └─ automation.py     自动眨眼状态机
+│     └─ automation.py     自动呼吸与眨眼状态
 ├─ examples/               各独立 GUI 示例
+├─ viewer/                 独立 PyQt5 模型工作台
 ├─ tests/                  回归与架构测试
 ├─ setup.py                发行包 emote-py
 ├─ README.md / README.zh-CN.md
@@ -63,9 +64,9 @@ emote-py/
 ```
 
 - `asset/` 不依赖 OpenGL、Qt 或 Tk，可脱离窗口单独使用。
-- `operation/` 不依赖 OpenGL 或 UI 框架；物理、感知、眨眼与口型由模型层组合。
+- `operation/` 不依赖 OpenGL 或 UI 框架；物理、感知、呼吸、眨眼与口型由模型层组合。
 - `model/` 是组合层，拆分为多个 mixin；OpenGL 生命周期、纹理上传和批次绘制来自 `GLBase`。
-- 核心模块不得导入 PyQt/PySide 或出现 UI 窗口符号；窗口透明、事件循环和上下文管理属于宿主或 `examples/`。
+- 核心模块不导入 PyQt/PySide；窗口、事件循环和当前 OpenGL 上下文由 `viewer/`、`examples/` 或其他宿主管理。
 
 ## 命名与接口约定
 
@@ -119,7 +120,7 @@ $env:EMOTE_TEST_MODEL = "D:\models\chara.psb"
 - 参数覆盖分为权重值和偏移量：权重值按 `base * (1 - weight) + value * weight` 应用，偏移量在最后累加。
 - 参数直接使用 E-mote 参数名，不做参数名转换或别名映射。
 - `SaveParameters()` 保存覆盖与偏移，`LoadParameters()` 恢复，`ResetAllParameters()` 清空。
-- 参数求值顺序：时间轴 → 指针、眨眼 → 物理 → 口型 → 手工权重值、偏移量。
+- 参数求值顺序：时间轴 → 指针、眨眼、呼吸 → 物理 → 口型 → 手工权重值、偏移量。
 
 ### 图集与网格
 
@@ -139,6 +140,7 @@ $env:EMOTE_TEST_MODEL = "D:\models\chara.psb"
 - 胸部质点先更新速度再更新位置。头发和配饰先预测位置，再沿固定根做双向长度投影，最后用修正后的位置重建速度。
   非根段的两端等质量，因此各承担一半距离误差。插值使锚点在多个子步内逐渐移动，指数阻尼负责衰减摆动。
 - 自动眨眼读取 `eyeControl`；关闭开关会复位到 `beginFrame`。
+- 自动呼吸默认关闭，优先使用模型的呼吸参数，缺少时回退到可用的 `body_UD`。呼吸在时间轴暂停时仍持续，播放速度设为 0 时冻结相位。
 - 指针跟随以视口中心加平移为原点，指数平滑后写入参数；手工覆盖优先。
 - 口型在帧循环采样预计算包络，停止、清空或换模型使旧请求失效。
 
@@ -151,10 +153,16 @@ $env:EMOTE_TEST_MODEL = "D:\models\chara.psb"
 - 片元输出未预乘的 RGB。混合时用源 alpha 乘 RGB，而 alpha 通道本身使用源系数 1；得到的帧缓冲为预乘格式，
   因此半透明清屏背景也要先预乘。该约定避免透明窗口叠加时重复乘 alpha。
 
+### EmoteViewer
+
+- 从源码根目录运行 `python -m viewer`，可传本地 PSB 路径或 `--empty`。`viewer` 是可选安装项，核心库无需 Qt。
+- 文件任务在后台准备 CPU 模型或处理 PSB；预览窗口只在自己的 OpenGL 上下文绘制和释放资源。加载失败时保留当前模型。
+- 检查器通过公开的 `Model` 接口编辑参数、视图和效果，实时值读取最近一次已求值的姿态，不为表格刷新重复求值。
+
 ## 发布检查
 
 1. 同步 `setup.py` 与 `emote/__init__.py` 的版本号。
-2. 确认 `setup.py` 只打包 `emote` 与 `emote.*`。
+2. 确认 `setup.py` 打包 `emote` 和 `viewer` 的 Python 模块，不打包示例模型或测试。
 3. 运行完整测试；Windows 下检查 Qt/Tk 宿主。
 4. 确认核心不依赖 UI 库，只依赖 `numpy`、`PyOpenGL`、`lz4`。
 5. 更新 README/DEV 与实际源码保持一致。

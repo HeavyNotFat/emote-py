@@ -1,34 +1,73 @@
-A Python library for rendering E-mote models with OpenGL, featuring built-in PSB parsing, texture preprocessing,
-animation playback, and model evaluation.
+<div align="center">
 
-**Documentation:** English | [简体中文](README.zh-CN.md)
+# emote-py
+
+**Preview, animate, and render E-mote PSB models.**
+
+A Python OpenGL library with a desktop Viewer and CPU-side asset tools.
+
+`Python 3.10+` &nbsp; `OpenGL 3.3 Core` &nbsp; [MIT License](LICENSE)
+
+[Desktop Viewer](#desktop-viewer) · [Python Library](#python-library) · [API Reference](#public-api) · [Examples](#examples-and-tests) · [简体中文](README.zh-CN.md)
+
+</div>
+
+![Illustration of the emote-py pipeline: PSB assets, timeline curves, and an OpenGL mesh](docs/readme-banner.svg)
 
 ## Features
 
-- **OpenGL Rendering** — OpenGL 3.3 Core rendering.
-- **PSB Support** — PSB parsing, decryption, and resource compression.
-- **Animation Playback** — Timelines, motions, expressions, seeking, and speed control.
-- **Effects** — Physics, pointer follow, and automatic blink.
-- **Parameter Control** — Weighted parameter assignment, additive values, and parameter queries.
-- **Model Evaluation** — CPU-side geometry and animation evaluation without OpenGL.
-- **GUI Integration** — PyQt5, Tkinter, and other OpenGL hosts.
+| If you want to… | What emote-py provides |
+| - | - |
+| **Preview a model without writing code** | Open a PSB in the [desktop Viewer](#desktop-viewer) and inspect the model as it plays. |
+| **Render in your own app** | OpenGL 3.3 Core rendering and texture preprocessing for PyQt5, Tkinter, or another OpenGL host. |
+| **Drive a pose or animation** | Play motions and expressions, seek timelines, and change playback speed. Adjust model parameters with weighted values or offsets, or add physics, pointer follow, breathing, and blinking. |
+| **Work with assets without a window** | Parse PSB data, compress or restore internal resources, or [evaluate geometry and animation on the CPU](#asset-only-usage). |
 
 ## Requirements
 
-| Requirement      | Version / Specification                |
-|------------------|----------------------------------------|
-| Python           | 3.10 or higher                         |
-| GPU              | OpenGL 3.3 Core support                |
-| Graphics Driver  | A driver supporting OpenGL 3.3 Core    |
-| Operating System | Windows (primary development platform) |
+- **Python 3.10 or newer.** Windows is the primary development platform.
+- **For rendering:** a GPU and graphics driver that support OpenGL 3.3 Core. Asset-only use does not need an OpenGL context.
 
-## Installation
+## Quick Start
+
+### Desktop Viewer
+
+In a source checkout, run these commands from the repository root:
+
+```powershell
+python -m pip install -e ".[viewer]"
+python -m viewer
+```
+
+The Viewer opens the bundled sample if it is available. Pass a model path to choose a file at launch, or use `--empty` to start without a model:
+
+```powershell
+python -m viewer examples/chara.psb
+python -m viewer --empty
+```
+
+After installing the Viewer extra, `emote-viewer` is an alternative launcher with the same arguments.
+
+| Viewer tab | What you can do |
+| - | - |
+| **Parameters** | Adjust parameter values, weights, and additive offsets. Save or restore a snapshot for the current model. |
+| **Motions** | Select a motion, then play, pause, or scrub it in the timeline bar. |
+| **Effects** | Toggle auto-breath, auto-blink, pointer follow, and physics; tune physics precision and chain depth, or inspect hit-test results. |
+| **Appearance** | Apply a tint or viewport alpha mask, and choose a transparent background. |
+| **Parts** | Inspect model parts and adjust their opacity. |
+| **Lip Sync** | Load a WAV file to preview mouth movement. |
+
+Use **Save Screenshot** in the toolbar to export the viewport as PNG. Enable a transparent background under **Appearance** to preserve transparency in the PNG. The **PSB Tools** menu can compress or restore resources and save the result as a new PSB file.
+
+### Python Library
+
+Install the core library if you are embedding emote-py in your own app:
 
 ```powershell
 python -m pip install emote-py
 ```
 
-## Quick Start
+Load the sample PSB from the checkout or substitute the path to your own model:
 
 ```python
 from emote import Model
@@ -39,24 +78,67 @@ model.Resize(640, 720)
 model.SetScale(1.2)
 model.Rotate(15)
 
+# Inside your host's render callback, with its OpenGL context current:
 model.Update()
 model.Draw()
 ```
 
-`Draw()`, `Initialize()`, and `Release()` require a current OpenGL context.
-Call `Resize()` from the resize callback, `Update()` and `Draw()` each frame, and `Release()` before closing the context.
-`Update(seconds)` accepts a fixed timestep; omit it to use wall-clock timing.
+Call `Resize()` from the resize callback, then call `Update()` and `Draw()` on each frame. Call `Release()` before destroying the context, while it is still current.
+`Draw()` can initialize GPU resources on its first call; if you call `Initialize()` explicitly, it also needs the current context.
+Pass a fixed timestep in seconds to `Update()` or omit it to use wall-clock timing.
+
+## Asset-Only Usage
+
+Use `EmoteModel` and `ReadPsb` to inspect a PSB or evaluate a pose without an OpenGL context.
+
+```python
+from emote import EmoteModel, ReadPsb
+
+model = EmoteModel("examples/chara.psb")
+index = model.TimelineIndex("sample_00")
+parameters = model.ComputeParameters(index, 24.0)
+draws = model.Evaluate(0.0, timeline_index=index, timeline_frame=24.0)
+bounds = model.UnscaledBounds(draws)
+document = ReadPsb("examples/chara.psb")
+```
+
+## Examples and Tests
+
+| Try it | Example |
+| - | - |
+| **Motion and effects** | [PyQt5 operation](examples/pyqt5_operation.py) · [Physics](examples/pyqt5_physics_example.py) |
+| **Windows and materials** | [Transparent window](examples/pyqt5_translucent_background.py) · [Desktop pet](examples/pyqt5_desktop_pet.py) · [Color and mask](examples/pyqt5_color_mask.py) |
+| **Interaction** | [Hit testing](examples/pyqt5_model_area.py) · [WAV lip sync](examples/pyqt5_lip_sync.py) |
+| **PSB resources** | [Compression and restoration](examples/psb_compression.py) |
+
+Run the demos from the repository root. For example:
+
+```powershell
+python examples/pyqt5_operation.py
+python examples/pyqt5_physics_example.py
+```
+
+The [development guide (简体中文)](DEV.md) covers the dependencies for demos and tests. Test models default to `examples/chara.psb`; set `EMOTE_MODELS_DIR` or `EMOTE_TEST_MODEL` to override the location.
+
+```powershell
+python -m unittest tests.asset_test tests.effects_test tests.view_test
+python -m unittest tests.compression_test tests.hit_test tests.lip_sync_test tests.material_test
+python -m unittest tests.examples_test tests.transparent_test
+python -m unittest tests.pyqt5_test -v
+python tests\pyqt5_test.py --test
+python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
+```
 
 ## Public API
 
-| Category    | Names                                                                                     |
-|-------------|-------------------------------------------------------------------------------------------|
-| Models      | `Model`, `LAppModel`, `EmoteModel`, `EmoteModelError`                                     |
-| Parameters  | `Parameter`                                                                               |
-| PSB         | `ReadPsb`, `DecryptPsb`, `UnwrapPsb`, `Compress`, `Uncompress`, `PsbReader`               |
-| GPU         | `GLBase`, `FRAGMENT_SHADER`, `VERTEX_SHADER`                                              |
+| Category | Names |
+| - | - |
+| Models | `Model`, `LAppModel`, `EmoteModel`, `EmoteModelError` |
+| Parameters | `Parameter` |
+| PSB | `ReadPsb`, `DecryptPsb`, `UnwrapPsb`, `Compress`, `Uncompress`, `PsbReader` |
+| GPU | `GLBase`, `FRAGMENT_SHADER`, `VERTEX_SHADER` |
 
-Renamed extension helpers provide additional model capabilities: `SetPhysics`, `SetMouseFollow`,
+`Model` provides additional helpers: `SetPhysics`, `SetMouseFollow`,
 `SetViewportOrigin`, `IsInModelArea`, `SetColor`, `SetMask`, `LipSyncAsync`, `StopLipSync`,
 `FitView`, `PanBy`, `ZoomBy`, `SeekTimeline`, `SetPlaying`, `SetSpeed`, `ClearModel`, and `Stats`.
 
@@ -65,7 +147,7 @@ Renamed extension helpers provide additional model capabilities: `SetPhysics`, `
 ### Loading and lifecycle
 
 | Method | Description |
-|---|---|
+| - | - |
 | `LoadModelJson(path)` | Loads a `.psb` model and rebuilds its geometry. |
 | `GetModelHomeDir()` | Returns the directory containing the loaded model. |
 | `ClearModel()` | Unloads the model while retaining OpenGL resources. |
@@ -77,7 +159,7 @@ Renamed extension helpers provide additional model capabilities: `SetPhysics`, `
 ### Timeline and motion
 
 | Method | Description |
-|---|---|
+| - | - |
 | `Update(deltaSecs=-1.0)` | Advances the timeline and enabled effects. |
 | `UpdateMotion(deltaSecs)`, `UpdateDrag(deltaSecs)`, `UpdateBreath(deltaSecs)`, `UpdateBlink(deltaSecs)`, `UpdateExpression(deltaSecs)`, `UpdatePhysics(deltaSecs)`, `UpdatePose(deltaSecs)` | Advance the corresponding subsystem. |
 | `StartMotion(group, no=0, priority=3, onStart=None, onFinish=None)` | Starts a timeline by label, label prefix, or fallback index. |
@@ -91,7 +173,7 @@ Renamed extension helpers provide additional model capabilities: `SetPhysics`, `
 ### Parameters
 
 | Method | Description |
-|---|---|
+| - | - |
 | `SetParameterValue(parameterId, value, weight=1.0)` | Writes a weighted value; final value = base × (1 − weight) + value × weight. |
 | `AddParameterValue(parameterId, value)` | Adds a value to the current parameter. |
 | `GetParameterCount()` / `GetParameter(index)` | Returns parameter count or a `Parameter` description. |
@@ -99,6 +181,7 @@ Renamed extension helpers provide additional model capabilities: `SetPhysics`, `
 | `GetParamValueById(id)`, `GetParamMaxById(id)`, `GetParamMinById(id)`, `GetParamDefaultById(id)` | ID-based parameter queries. |
 | `SetParamByIndex(index, value, weight=1.0)`, `SetParamById(id, value, weight=1.0)`, `AddParamByIndex(index, value)`, `AddParamById(id, value)` | Parameter setters. |
 | `SetSaveParamByIndex`, `SetSaveParamById`, `AddSaveParamByIndex`, `AddSaveParamById`, `SaveParameters()`, `LoadParameters()`, `ResetAllParameters()` | Parameter state control. |
+| `ResetParameter(parameter_id)` | Clears one parameter's manual override and additive offset without changing the saved snapshot. |
 
 Parameters use E-mote parameter IDs directly, such as `head_LR`, `face_eye_open`, and `face_mouth_open`.
 No parameter-name translation is performed.
@@ -106,7 +189,7 @@ No parameter-name translation is performed.
 ### Parts, hit testing, and view
 
 | Method | Description |
-|---|---|
+| - | - |
 | `GetPartCount()`, `GetPartId(index)`, `GetPartIds()`, `SetPartOpacity(index, opacity)` | Part queries and opacity. |
 | `GetPartScreenColor(index)`, `SetPartScreenColor(index, r, g, b, a)`, `GetPartMultiplyColor(index)`, `SetPartMultiplyColor(index, r, g, b, a)` | Part color state. |
 | `GetDrawableIds()`, `GetDrawableVertices(index)`, `GetDrawableVertexCount(index)`, `GetDrawableVertexIndexCount(index)`, `GetDrawableIndices(index)`, `SetDrawableMultiplyColor(...)`, `SetDrawableScreenColor(...)` | Drawable queries and color state. |
@@ -117,6 +200,8 @@ No parameter-name translation is performed.
 | `SetPhysics(enabled=True)`, `SetMouseFollow(enabled=True)`, `Drag(x, y)`, `SetAutoBreathEnable(enable)`, `SetAutoBlinkEnable(enable)`, `SetAutoBlink(on)`, `SetAutoBreath(on)`, `SetAutoEyeBlinkEnable(enable)` | Effect controls. |
 | `SetColor(color=None)`, `SetMask(image=None, *, rect=None)` | Runtime tint and viewport alpha mask. |
 | `LipSyncAsync(path, *, parameter=None, closed=None, opened=None, clock=None)`, `StopLipSync()` | Asynchronous WAV-driven mouth control. |
+
+Automatic breathing is off by default. Use `model.SetAutoBreathEnable(True)` to turn it on, `model.SetAutoBreathEnable(False)` to turn it off, and `model.auto_breath_enabled` to read the setting. It prefers a dedicated breathing parameter and can fall back to small `body_UD` movements. If the model has neither, enabling it does not change the pose.
 
 ### Physics quality
 
@@ -132,38 +217,6 @@ model.SetPhysicsDepth(None)
 - `SetPhysicsDepth(depth=None)` caps the simulated segments per hair or accessory chain. `None` uses all authored segments. Changing the cap resets physics state but retains output channels and does not limit bust springs or layer traversal.
 - Read the current settings through `physics_precision` and `physics_depth`.
 
-## Asset-Only Usage
-
-OpenGL is not required for PSB inspection or CPU-side evaluation.
-
-```python
-from emote import EmoteModel, ReadPsb
-
-model = EmoteModel("examples/chara.psb")
-index = model.TimelineIndex("sample_00")
-parameters = model.ComputeParameters(index, 24.0)
-draws = model.Evaluate(0.0, timeline_index=index, timeline_frame=24.0)
-bounds = model.UnscaledBounds(draws)
-document = ReadPsb("examples/chara.psb")
-```
-
-## Examples and Tests
-
-```powershell
-python -m unittest tests.asset_test tests.effects_test tests.view_test
-python -m unittest tests.compression_test tests.hit_test tests.lip_sync_test tests.material_test
-python -m unittest tests.examples_test tests.transparent_test
-python -m unittest tests.pyqt5_test -v
-python tests\pyqt5_test.py --test
-python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
-```
-
-Run the PyQt5 demo with `python examples/pyqt5_operation.py`.
-Run the dedicated physics demo with `python examples/pyqt5_physics_example.py`.
-The `examples` directory also contains transparent-window, desktop-pet, hit-testing, color/mask, lip-sync,
-physics, and PSB compression demos. Test models default to `examples/chara.psb`; set `EMOTE_MODELS_DIR` or
-`EMOTE_TEST_MODEL` to override the location.
-
 ## License
 
-See [LICENSE](LICENSE) for the full license text.
+emote-py is available under the [MIT License](LICENSE).

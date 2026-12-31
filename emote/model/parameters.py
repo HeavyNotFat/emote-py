@@ -114,6 +114,16 @@ class ParameterMixin(ModelBase):
         self._parameter_offsets = dict(offsets)
         self._pose_dirty = True
 
+    def ResetParameter(self, parameter_id: str) -> None:
+        """清除指定参数的手工覆盖和偏移，不改变已保存的快照。
+
+        :param parameter_id: 模型声明的原始参数 ID
+        """
+        label = str(parameter_id)
+        self._weighted_parameters.pop(label, None)
+        self._parameter_offsets.pop(label, None)
+        self._pose_dirty = True
+
     def ResetAllParameters(self) -> None:
         self._weighted_parameters.clear()
         self._parameter_offsets.clear()

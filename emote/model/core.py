@@ -123,6 +123,11 @@ class Model(
         return self._blink.enabled
 
     @property
+    def auto_breath_enabled(self) -> bool:
+        """返回自动呼吸开关状态，即使当前模型不提供可用参数。"""
+        return self._breath.enabled
+
+    @property
     def scale(self) -> float:
         return self._scale
 

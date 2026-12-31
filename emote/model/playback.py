@@ -104,6 +104,8 @@ class PlaybackMixin(ModelBase):
             if next_time != self._timeline_time:
                 self._timeline_time = next_time
                 changed = True
+        if self._breath.Update(dt):
+            changed = True
         if self._blink.Update(dt):
             changed = True
         if self._mouse_follow.enabled:
@@ -145,10 +147,19 @@ class PlaybackMixin(ModelBase):
         self._advance(float(deltaSecs))
 
     def SetAutoBreath(self, on: bool) -> None:
-        self._auto_breath = bool(on)
+        """兼容旧版自动呼吸开关。
+
+        :param on: 是否启用自动呼吸
+        """
+        self.SetAutoBreathEnable(on)
 
     def SetAutoBreathEnable(self, enable: bool) -> None:
-        self._auto_breath = bool(enable)
+        """切换自动呼吸；没有可用参数的模型不会改变姿态。
+
+        :param enable: 是否启用自动呼吸
+        """
+        if self._breath.SetEnable(enable):
+            self._pose_dirty = True
 
     def SetAutoBlink(self, on: bool) -> None:
         self._set_blink_enabled(on)

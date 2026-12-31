@@ -1,11 +1,127 @@
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any
 
 _EPSILON = 1.1920929e-7
+_BREATH_PERIOD = 4.0
+_BREATH_LABELS = (
+    "breath", "breathing", "body_breath", "chest_breath", "bust_breath",
+    "param_breath", "parambreath", "body_ud",
+)
+
+
+@dataclass(frozen=True)
+class _BreathControl:
+    label: str
+    low: float
+    high: float
+    amplitude: float
+
+
+class BreathSystem:
+    """在模型已有的呼吸或身体上下参数上叠加缓慢起伏。"""
+
+    def __init__(self) -> None:
+        self._enabled = False
+        self._control: _BreathControl | None = None
+        self._elapsed = 0.0
+
+    @property
+    def enabled(self) -> bool:
+        """返回自动呼吸开关状态。"""
+        return self._enabled
+
+    def Reset(self, metadata: dict[str, Any] | None = None) -> None:
+        """选择新模型的参数并重置呼吸相位，不更改开关。
+
+        :param metadata: PSB 元数据；None 表示清空参数
+        """
+        self._control = None
+        self._elapsed = 0.0
+        ranges: dict[str, tuple[float, float]] = {}
+        for key in ("parameterList", "variableList"):
+            values = (metadata or {}).get(key)
+            if not isinstance(values, list):
+                continue
+            for value in values:
+                label = value.get("label") if isinstance(value, dict) else None
+                if not isinstance(label, str) or label.casefold() not in _BREATH_LABELS:
+                    continue
+                frames = value.get("frameList")
+                if not isinstance(frames, list):
+                    continue
+                low, high = ranges.get(label, (math.inf, -math.inf))
+                for frame in frames:
+                    if not isinstance(frame, dict):
+                        continue
+                    try:
+                        number = float(frame.get("frame"))
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if math.isfinite(number):
+                        low, high = min(low, number), max(high, number)
+                ranges[label] = low, high
+
+        for name in _BREATH_LABELS:
+            for label, (low, high) in ranges.items():
+                span = high - low
+                if label.casefold() != name or span <= 0.0 or not math.isfinite(span):
+                    continue
+                neutral = min(high, max(low, 0.0))
+                if name == "body_ud":
+                    # 样例模型的 body_UD 向负值抬升上身；只用少量行程，避免明显俯仰。
+                    amplitude = span * (-0.06 if low < neutral else 0.06)
+                else:
+                    amplitude = span * (0.35 if neutral < high else -0.35)
+                self._control = _BreathControl(label, low, high, amplitude)
+                return
+
+    def SetEnable(self, enabled: bool) -> bool:
+        """设置呼吸开关；重新启用时从无偏移的姿态开始。
+
+        :param enabled: 是否启用自动呼吸
+        :returns: 开关是否变化
+        """
+        enabled = bool(enabled)
+        if enabled == self._enabled:
+            return False
+        self._enabled = enabled
+        self._elapsed = 0.0
+        return True
+
+    def Update(self, seconds: float) -> bool:
+        """按模型更新步长推进呼吸相位。
+
+        :param seconds: 距离上次更新的秒数
+        :returns: 有效呼吸相位是否变化
+        """
+        if not self._enabled or self._control is None or not math.isfinite(seconds) or seconds <= 0.0:
+            return False
+        elapsed = (self._elapsed + seconds) % _BREATH_PERIOD
+        changed = elapsed != self._elapsed
+        self._elapsed = elapsed
+        return changed
+
+    def Apply(self, parameters: dict[str, float]) -> None:
+        """在支持的参数范围内叠加呼吸，保留其他参数和已有姿态。
+
+        :param parameters: 应用手工覆盖前的姿态参数；就地修改
+        """
+        control = self._control
+        if not self._enabled or control is None:
+            return
+        strength = (1.0 - math.cos(math.tau * self._elapsed / _BREATH_PERIOD)) / 2.0
+        if not strength:
+            return
+        base = parameters.get(control.label, min(control.high, max(control.low, 0.0)))
+        if control.low <= base <= control.high:
+            peak = min(control.high, max(control.low, base + control.amplitude))
+            if peak != base:
+                parameters[control.label] = base + (peak - base) * strength
 
 
 class _BlinkState(IntEnum):

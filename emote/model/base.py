@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 from ..asset import EmoteModel, EmoteModelError
-from ..operation import BlinkSystem, MouseFollowSystem, PhysicsSystem
+from ..operation import BlinkSystem, BreathSystem, MouseFollowSystem, PhysicsSystem
 from ..operation.lip_sync import LipSync
 from ..operation.physics import MAX_PHYSICS_PRECISION
 from ..shader.gl_api import DEFAULT_BACKGROUND, GLBase
@@ -47,7 +47,6 @@ class ModelBase(GLBase):
         self._part_colors: dict[str, tuple[tuple[float, ...], tuple[float, ...]]] = {}
         self._active_motion: tuple[str, int, object, object] | None = None
         self._expression_id: str | None = None
-        self._auto_breath = True
         self._scale = 1.0
         self._scale_x = 1.0
         self._scale_y = 1.0
@@ -59,6 +58,7 @@ class ModelBase(GLBase):
         self._last_pose_parameters: dict[str, float] | None = None
         self._physics = PhysicsSystem(precision=physics_precision, depth=physics_depth)
         self._blink = BlinkSystem()
+        self._breath = BreathSystem()
         self._mouse_follow = MouseFollowSystem()
         self._lip_sync = LipSync()
         self._lip_started_at: float | None = None
@@ -139,6 +139,7 @@ class ModelBase(GLBase):
         metadata = model.metadata if model is not None else None
         self._physics.Reset(metadata)
         self._blink.Reset(metadata)
+        self._breath.Reset(metadata)
         self._mouse_follow.Reset(metadata)
         self._lip_sync.Reset()
         self._lip_started_at = None

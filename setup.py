@@ -14,7 +14,7 @@ setup(
     license="MIT",
     license_files=["LICENSE"],
     python_requires=">=3.10",
-    packages=find_packages(include=["emote", "emote.*"]),
+    packages=find_packages(include=["emote", "emote.*", "viewer", "viewer.*"]),
     include_package_data=True,
     zip_safe=False,
     keywords=["e-mote", "psb", "opengl", "2d", "animation"],
@@ -32,5 +32,7 @@ setup(
     extras_require={
         "PyQt6": ["PyQt5>=5.15,<6"],
         "test": ["PyQt5>=5.15,<6"],
+        "viewer": ["PyQt5>=5.15,<6"],
     },
+    entry_points={"gui_scripts": ["emote-viewer=viewer.app:main"]},
 )

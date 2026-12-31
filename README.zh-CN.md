@@ -1,33 +1,73 @@
-一个通过 OpenGL 渲染 E-mote 模型的 Python 库，内置 PSB 解析、纹理预处理、动画播放与模型求值。
+<div align="center">
 
-**文档：** [English](README.md) | 简体中文
+# emote-py
+
+**在 Python 中预览、播放并渲染 E-mote PSB 模型。**
+
+一个 OpenGL 渲染库，附带桌面 Viewer 和 CPU 端资源处理工具。
+
+`Python 3.10+` &nbsp; `OpenGL 3.3 Core` &nbsp; [MIT 许可证](LICENSE)
+
+[桌面查看器](#桌面查看器) · [Python 库](#python-库) · [接口参考](#公开接口) · [示例](#测试与示例) · [English](README.md)
+
+</div>
+
+![emote-py 流程示意：PSB 资源、时间轴曲线与 OpenGL 网格](docs/readme-banner.svg)
 
 ## 功能特性
 
-- **OpenGL 渲染**：基于 OpenGL 3.3 Core。
-- **PSB 支持**：解析、解密、容器解包与内部资源压缩。
-- **动画播放**：时间轴、动作、表情、定位与速度控制。
-- **效果系统**：物理、指针跟随与自动眨眼。
-- **参数控制**：带权重赋值、累加与参数查询。
-- **模型求值**：无需 OpenGL 即可求值几何与动画状态。
-- **GUI 集成**：可配合 PyQt5、Tkinter 等 OpenGL 宿主使用。
+| 想做什么 | emote-py 提供什么 |
+| - | - |
+| **不写代码，直接预览模型** | 用[桌面查看器](#桌面查看器)打开 PSB，播放动画并检查模型状态。 |
+| **在自己的应用里渲染** | OpenGL 3.3 Core 渲染与纹理预处理，可接入 PyQt5、Tkinter 或其他 OpenGL 宿主。 |
+| **控制姿态和动画** | 播放动作与表情、定位时间轴、调整速度；按权重或偏移量修改参数，也可叠加物理、指针跟随、呼吸与眨眼效果。 |
+| **不打开窗口，直接处理资源** | 解析 PSB、压缩和还原内部资源，或[在 CPU 端求值几何与动画](#仅资源使用)。 |
 
 ## 环境要求
 
-| 要求项 | 版本 / 规格 |
-|--------|-------------|
-| Python | 3.10 或更高版本 |
-| GPU | 支持 OpenGL 3.3 Core |
-| 显卡驱动 | 支持 OpenGL 3.3 Core |
-| 操作系统 | Windows（主要开发平台） |
+- **Python 3.10 或更高版本。** 主要开发平台为 Windows。
+- **需要渲染时：**显卡与驱动须支持 OpenGL 3.3 Core。仅处理资源时无需 OpenGL 上下文。
 
-## 安装
+## 快速上手
+
+### 桌面查看器
+
+获取源码后，在仓库根目录运行：
+
+```powershell
+python -m pip install -e ".[viewer]"
+python -m viewer
+```
+
+如果仓库自带的示例文件存在，查看器会默认打开它。也可以传入模型路径，或用 `--empty` 启动空白窗口：
+
+```powershell
+python -m viewer examples/chara.psb
+python -m viewer --empty
+```
+
+安装 `viewer` 扩展依赖后，也可以用 `emote-viewer` 启动，参数相同。
+
+| 查看器标签页 | 可以做什么 |
+| - | - |
+| **参数** | 调整参数值、权重及叠加偏移，保存或恢复当前模型的参数快照。 |
+| **动作** | 选择动作，在时间轴上播放、暂停或拖动定位。 |
+| **效果** | 切换自动呼吸、自动眨眼、指针跟随与物理，调整物理精度和链条深度，或查看命中结果。 |
+| **外观** | 设置乘色和视口 Alpha 遮罩，或启用透明背景。 |
+| **部件** | 检查模型部件，调整部件不透明度。 |
+| **口型** | 载入 WAV 文件，预览同步口型。 |
+
+工具栏的 **保存截图** 可导出视口 PNG，在 **外观** 中启用 **透明背景** 后可保留截图透明度。通过 **PSB 工具** 压缩或还原内部资源时，结果会另存为新的 PSB 文件。
+
+### Python 库
+
+如果要在自己的程序中集成 emote-py，只需安装核心库：
 
 ```powershell
 python -m pip install emote-py
 ```
 
-## 快速上手
+下面使用仓库中的示例 PSB，也可以替换成自己的模型路径：
 
 ```python
 from emote import Model
@@ -38,17 +78,61 @@ model.Resize(640, 720)
 model.SetScale(1.2)
 model.Rotate(15)
 
+# 在宿主的绘制回调中运行，此时 OpenGL 上下文必须为当前上下文。
 model.Update()
 model.Draw()
 ```
 
-`Draw()`、`Initialize()` 和 `Release()` 需要当前 OpenGL 上下文。尺寸回调中调用 `Resize()`，
-每帧调用 `Update()` 与 `Draw()`，关闭前调用 `Release()`。`Update(seconds)` 可传固定步长；省略时使用墙钟计时。
+在尺寸回调中调用 `Resize()`，每帧调用 `Update()` 与 `Draw()`，并在销毁 OpenGL 上下文前调用 `Release()`。
+`Draw()` 首次调用时会按需初始化 GPU 资源；也可以显式调用 `Initialize()`。绘制、初始化和释放时，相应的 OpenGL 上下文都须设为当前上下文。
+`Update()` 可接收以秒为单位的固定步长，省略时按实际经过的时间推进。
+
+## 仅资源使用
+
+通过 `EmoteModel` 和 `ReadPsb`，无需 OpenGL 上下文即可解析 PSB 或进行 CPU 端模型求值。
+
+```python
+from emote import EmoteModel, ReadPsb
+
+model = EmoteModel("examples/chara.psb")
+index = model.TimelineIndex("sample_00")
+parameters = model.ComputeParameters(index, 24.0)
+draws = model.Evaluate(0.0, timeline_index=index, timeline_frame=24.0)
+bounds = model.UnscaledBounds(draws)
+document = ReadPsb("examples/chara.psb")
+```
+
+## 测试与示例
+
+| 想试什么 | 示例 |
+| - | - |
+| **动画与效果** | [PyQt5 效果演示](examples/pyqt5_operation.py) · [物理](examples/pyqt5_physics_example.py) |
+| **窗口与材质** | [透明窗口](examples/pyqt5_translucent_background.py) · [桌宠](examples/pyqt5_desktop_pet.py) · [乘色与遮罩](examples/pyqt5_color_mask.py) |
+| **交互** | [命中检测](examples/pyqt5_model_area.py) · [WAV 口型同步](examples/pyqt5_lip_sync.py) |
+| **PSB 资源** | [压缩与还原](examples/psb_compression.py) |
+
+从仓库根目录运行示例，例如：
+
+```powershell
+python examples/pyqt5_operation.py
+python examples/pyqt5_physics_example.py
+```
+
+[开发文档](DEV.md)列出了示例和测试所需的依赖。测试默认使用 `examples/chara.psb`，可设置 `EMOTE_MODELS_DIR` 或 `EMOTE_TEST_MODEL` 覆盖模型位置。
+
+```powershell
+python -m unittest tests.asset_test tests.effects_test tests.view_test
+python -m unittest tests.compression_test tests.hit_test tests.lip_sync_test tests.material_test
+python -m unittest tests.examples_test tests.transparent_test
+python -m unittest tests.pyqt5_test -v
+python tests\pyqt5_test.py --test
+python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
+```
 
 ## 公开接口
 
 | 类别 | 名称 |
-|------|------|
+| - | - |
 | 模型 | `Model`、`LAppModel`、`EmoteModel`、`EmoteModelError` |
 | 参数 | `Parameter` |
 | PSB | `ReadPsb`、`DecryptPsb`、`UnwrapPsb`、`Compress`、`Uncompress`、`PsbReader` |
@@ -63,7 +147,7 @@ model.Draw()
 ### 加载与生命周期
 
 | 方法 | 说明 |
-|------|------|
+| - | - |
 | `LoadModelJson(path)` | 加载 `.psb` 模型并重建几何。 |
 | `GetModelHomeDir()` | 返回模型所在目录。 |
 | `ClearModel()` | 卸载模型，保留 OpenGL 资源。 |
@@ -75,7 +159,7 @@ model.Draw()
 ### 时间轴与动作
 
 | 方法 | 说明 |
-|------|------|
+| - | - |
 | `Update(deltaSecs=-1.0)` | 推进时间轴与已启用的效果。 |
 | `UpdateMotion(deltaSecs)`、`UpdateDrag(deltaSecs)`、`UpdateBreath(deltaSecs)`、`UpdateBlink(deltaSecs)`、`UpdateExpression(deltaSecs)`、`UpdatePhysics(deltaSecs)`、`UpdatePose(deltaSecs)` | 推进对应子系统。 |
 | `StartMotion(group, no=0, priority=3, onStart=None, onFinish=None)` | 按标签、标签前缀或回退索引播放时间轴。 |
@@ -89,7 +173,7 @@ model.Draw()
 ### 参数
 
 | 方法 | 说明 |
-|------|------|
+| - | - |
 | `SetParameterValue(parameterId, value, weight=1.0)` | 带权重写入；最终值 = 基础值 × (1 − weight) + 传入值 × weight。 |
 | `AddParameterValue(parameterId, value)` | 在当前值上累加。 |
 | `GetParameterCount()`、`GetParameter(index)` | 返回参数数量或 `Parameter` 描述。 |
@@ -97,13 +181,14 @@ model.Draw()
 | `GetParamValueById(id)`、`GetParamMaxById(id)`、`GetParamMinById(id)`、`GetParamDefaultById(id)` | 按 ID 查询参数。 |
 | `SetParamByIndex(index, value, weight=1.0)`、`SetParamById(id, value, weight=1.0)`、`AddParamByIndex(index, value)`、`AddParamById(id, value)` | 参数设置。 |
 | `SetSaveParamByIndex`、`SetSaveParamById`、`AddSaveParamByIndex`、`AddSaveParamById`、`SaveParameters()`、`LoadParameters()`、`ResetAllParameters()` | 参数状态控制。 |
+| `ResetParameter(parameter_id)` | 清除单个参数的手工覆盖和偏移，不改变已保存的参数快照。 |
 
 参数直接使用 E-mote 参数名，例如 `head_LR`、`face_eye_open`、`face_mouth_open`，不做参数名转换。
 
 ### 部件、命中与视图
 
 | 方法 | 说明 |
-|------|------|
+| - | - |
 | `GetPartCount()`、`GetPartId(index)`、`GetPartIds()`、`SetPartOpacity(index, opacity)` | 部件查询与不透明度。 |
 | `GetPartScreenColor(index)`、`SetPartScreenColor(index, r, g, b, a)`、`GetPartMultiplyColor(index)`、`SetPartMultiplyColor(index, r, g, b, a)` | 部件颜色状态。 |
 | `GetDrawableIds()`、`GetDrawableVertices(index)`、`GetDrawableVertexCount(index)`、`GetDrawableVertexIndexCount(index)`、`GetDrawableIndices(index)`、`SetDrawableMultiplyColor(...)`、`SetDrawableScreenColor(...)` | drawable 查询与颜色状态。 |
@@ -114,6 +199,8 @@ model.Draw()
 | `SetPhysics(enabled=True)`、`SetMouseFollow(enabled=True)`、`Drag(x, y)`、`SetAutoBreathEnable(enable)`、`SetAutoBlinkEnable(enable)`、`SetAutoBlink(on)`、`SetAutoBreath(on)`、`SetAutoEyeBlinkEnable(enable)` | 效果控制。 |
 | `SetColor(color=None)`、`SetMask(image=None, *, rect=None)` | 运行时乘色与视口 Alpha 遮罩。 |
 | `LipSyncAsync(path, *, parameter=None, closed=None, opened=None, clock=None)`、`StopLipSync()` | 异步 WAV 驱动口型。 |
+
+自动呼吸默认关闭。用 `model.SetAutoBreathEnable(True)` 开启、`model.SetAutoBreathEnable(False)` 关闭，通过 `model.auto_breath_enabled` 读取当前状态。优先使用模型的专用呼吸参数，也可用 `body_UD` 做小幅起伏；两种参数都没有时，开启呼吸不会改变姿态。
 
 ### 物理精度与深度
 
@@ -131,37 +218,6 @@ model.SetPhysicsDepth(None)    # 恢复完整链条
   变更时重置物理状态，不移除原有输出参数，不影响胸部弹簧或模型图层的递归深度。
 - 可用 `physics_precision` 和 `physics_depth` 读取当前设置。若设备吃紧，可先尝试 30 Hz，再按需要降低链条深度。
 
-## 仅资源使用
-
-无需 OpenGL 即可解析 PSB 或进行 CPU 端模型求值。
-
-```python
-from emote import EmoteModel, ReadPsb
-
-model = EmoteModel("examples/chara.psb")
-index = model.TimelineIndex("sample_00")
-parameters = model.ComputeParameters(index, 24.0)
-draws = model.Evaluate(0.0, timeline_index=index, timeline_frame=24.0)
-bounds = model.UnscaledBounds(draws)
-document = ReadPsb("examples/chara.psb")
-```
-
-## 测试与示例
-
-```powershell
-python -m unittest tests.asset_test tests.effects_test tests.view_test
-python -m unittest tests.compression_test tests.hit_test tests.lip_sync_test tests.material_test
-python -m unittest tests.examples_test tests.transparent_test
-python -m unittest tests.pyqt5_test -v
-python tests\pyqt5_test.py --test
-python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
-```
-
-PyQt5 演示：`python examples/pyqt5_operation.py`。物理专用演示：`python examples/pyqt5_physics_example.py`。
-`examples` 目录还包含透明窗口、桌宠、命中检测、乘色遮罩、口型同步、物理和 PSB 压缩示例。
-测试模型默认读取 `examples/chara.psb`，可使用
-`EMOTE_MODELS_DIR` 或 `EMOTE_TEST_MODEL` 覆盖。
-
 ## 许可证
 
-完整许可文本见 [LICENSE](LICENSE)。
+emote-py 使用 [MIT 许可证](LICENSE)。

@@ -37,6 +37,7 @@ class GeometryMixin(ModelBase):
         parameters = model.ComputeParameters(self._timeline_index, self._timeline_time, None)
         self._mouse_follow.Apply(parameters)
         self._blink.Apply(parameters)
+        self._breath.Apply(parameters)
         if self._physics.active:
             def sample_anchors(labels: frozenset[str]) -> dict[str, tuple[float, float, float]]:
                 # 使用上次的物理输出和手工覆盖采样锚点，避免在同一帧反复求解反馈。
