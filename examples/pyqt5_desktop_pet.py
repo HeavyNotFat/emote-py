@@ -31,7 +31,7 @@ class DesktopPetEmote(QOpenGLWidget):
         self.emote_model = Model(
             MODEL_PATH, timeline="待機ループ00", mouse_follow=True, blink=True, physics=True, background=None,
         )
-        self.setWindowTitle("GeMote · 桌面宠物")
+        self.setWindowTitle("emote-py · 桌面宠物")
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setFormat(_surface_format())
         self.setTextureFormat(GL_RGBA8)

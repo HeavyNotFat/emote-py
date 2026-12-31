@@ -267,9 +267,9 @@ def DecryptPsb(data: bytes, key: int | None = None) -> bytes:
 
 
 def UnwrapPsb(data: bytes) -> bytes:
-    """移除外壳及 GeMote 资源压缩，返回原始 PSB 字节。
+    """移除外壳及 emote-py 资源压缩，返回原始 PSB 字节。
 
-    :param data: 裸 PSB、GeMote 资源压缩或受支持的容器字节
+    :param data: 裸 PSB、emote-py 资源压缩或受支持的容器字节
     :returns: 以 PSB 签名开头的 PSB 字节
     :raises PsbError: 外壳不受支持或损坏时抛出
     """

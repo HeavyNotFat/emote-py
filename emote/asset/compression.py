@@ -15,7 +15,7 @@ from .psb import ExpectedHeaderLength, PsbError
 __all__ = ["Compress", "Uncompress"]
 
 # 在原名称表前插入目录；其首字节不可能是合法的 PSB 数组标签。
-_MAGIC = b"\xFEGeMotePSB\x1A"
+_MAGIC = b"\xFEemotePyPSB"
 DIRECTORY = struct.Struct("<11sBIII")  # 标志、版本、原文件长度、CRC-32、记录数
 RESOURCE = struct.Struct("<III")  # 原文件偏移、原长度、压缩长度
 _MAX_PSB_SIZE = 512 * 1024 * 1024
@@ -170,15 +170,15 @@ def RestorePsbResources(data: bytes) -> bytes:
 
     directory_end = head_len + DIRECTORY.size
     if directory_end > len(data):
-        raise PsbError("truncated GeMote PSB resource directory")
+        raise PsbError("truncated emote-py PSB resource directory")
     _, format_version, size, checksum, count = DIRECTORY.unpack_from(data, head_len)
     if format_version != 1:
-        raise PsbError(f"unsupported GeMote PSB resource format version {format_version}")
+        raise PsbError(f"unsupported emote-py PSB resource format version {format_version}")
     if not len(data) < size <= _MAX_PSB_SIZE:
-        raise PsbError("invalid GeMote PSB original size (maximum 512 MiB)")
+        raise PsbError("invalid emote-py PSB original size (maximum 512 MiB)")
     body_start = directory_end + count * RESOURCE.size
     if not 0 < count <= 2 * _MAX_INDEX_COUNT or body_start > len(data):
-        raise PsbError("invalid or truncated GeMote PSB resource entries")
+        raise PsbError("invalid or truncated emote-py PSB resource entries")
 
     view = memoryview(data)
     original, physical = head_len, body_start
@@ -187,17 +187,17 @@ def RestorePsbResources(data: bytes) -> bytes:
     for start, raw_len, packed_len in RESOURCE.iter_unpack(view[directory_end:body_start]):
         end = start + raw_len
         if not original <= start < end <= size or not 0 < packed_len < raw_len:
-            raise PsbError("invalid GeMote PSB resource interval or length")
+            raise PsbError("invalid emote-py PSB resource interval or length")
         packed_start = physical + start - original
         packed_end = packed_start + packed_len
         if packed_end > len(data):
-            raise PsbError("truncated GeMote PSB resource data")
+            raise PsbError("truncated emote-py PSB resource data")
         if original < start:
             plain.append((original, start, physical))
         packed.append((start, end, packed_start, packed_end))
         original, physical = end, packed_end
     if len(data) - physical != size - original:
-        raise PsbError("GeMote PSB length does not match its resource directory")
+        raise PsbError("emote-py PSB length does not match its resource directory")
     if original < size:
         plain.append((original, size, physical))
 
@@ -208,12 +208,12 @@ def RestorePsbResources(data: bytes) -> bytes:
             return view[:0]
         base, limit, physical = plain[bisect_right(starts, start) - 1]
         if end > limit:
-            raise PsbError("GeMote PSB resource data overlaps PSB metadata")
+            raise PsbError("emote-py PSB resource data overlaps PSB metadata")
         return view[physical + start - base:physical + end - base]
 
     allowed = set(_resource_ranges(data, size, read))
     if any((start, end) not in allowed for start, end, _, _ in packed):
-        raise PsbError("GeMote PSB directory references bytes outside a declared resource")
+        raise PsbError("emote-py PSB directory references bytes outside a declared resource")
 
     parts: list[bytes | memoryview] = [view[:head_len]]
     physical = body_start
@@ -223,15 +223,15 @@ def RestorePsbResources(data: bytes) -> bytes:
         try:
             chunk = decoder.decompress(view[packed_start:packed_end], end - start + 1)
         except zlib.error as exc:
-            raise PsbError("invalid GeMote PSB compressed resource") from exc
+            raise PsbError("invalid emote-py PSB compressed resource") from exc
         if len(chunk) != end - start or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
-            raise PsbError("GeMote PSB resource length or stream boundary mismatch")
+            raise PsbError("emote-py PSB resource length or stream boundary mismatch")
         parts.append(chunk)
         physical = packed_end
     parts.append(view[physical:])
     restored = b"".join(parts)
     if zlib.crc32(restored) != checksum:
-        raise PsbError("GeMote PSB checksum mismatch")
+        raise PsbError("emote-py PSB checksum mismatch")
     return restored
 
 
@@ -256,7 +256,7 @@ def _source_and_target(source: str | Path, destination: str | Path) -> tuple[byt
 def _write_psb(target: Path, data: bytes) -> Path:
     temporary = None
     try:
-        with NamedTemporaryFile(dir=target.parent, prefix=".gemote-", suffix=".tmp", delete=False) as stream:
+        with NamedTemporaryFile(dir=target.parent, prefix=".emote-py-", suffix=".tmp", delete=False) as stream:
             temporary = Path(stream.name)
             stream.write(data)
         temporary.replace(target)
