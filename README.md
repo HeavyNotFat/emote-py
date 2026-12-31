@@ -2,14 +2,15 @@
 
 # emote-py
 
-**Preview, animate, and render E-mote PSB models.**
-
 A Python OpenGL library with a desktop Viewer and CPU-side asset tools.
 
-`Python 3.10+` &nbsp; `OpenGL 3.3 Core` &nbsp; [MIT License](LICENSE)
+![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=fff)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)
 
-[Desktop Viewer](#desktop-viewer) · [Python Library](#python-library) · [API Reference](#public-api) · [Examples](#examples-and-tests) · [简体中文](README.zh-CN.md)
-
+[English](README.md)
+|
+[简体中文](README.zh-CN.md)
 </div>
 
 ![Illustration of the emote-py pipeline: PSB assets, timeline curves, and an OpenGL mesh](docs/readme-banner.svg)
@@ -31,6 +32,8 @@ A Python OpenGL library with a desktop Viewer and CPU-side asset tools.
 ## Quick Start
 
 ### Desktop Viewer
+
+![viewer](./docs/viewer.png)
 
 In a source checkout, run these commands from the repository root:
 
@@ -220,3 +223,20 @@ model.SetPhysicsDepth(None)
 ## License
 
 emote-py is available under the [MIT License](LICENSE).
+
+---
+
+<div align="center">
+
+<a href="https://www.star-history.com/?type=date&repos=HeavyNotFat%2Femote-py">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=HeavyNotFat/emote-py&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=HeavyNotFat/emote-py&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=HeavyNotFat/emote-py&type=date&legend=top-left" />
+ </picture>
+</a>
+
+<sub>If this project is helpful you, stared 🌟 it will be the best way to support</sub>
+
+</div>
+

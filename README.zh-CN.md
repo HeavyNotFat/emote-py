@@ -2,14 +2,15 @@
 
 # emote-py
 
-**在 Python 中预览、播放并渲染 E-mote PSB 模型。**
-
 一个 OpenGL 渲染库，附带桌面 Viewer 和 CPU 端资源处理工具。
 
-`Python 3.10+` &nbsp; `OpenGL 3.3 Core` &nbsp; [MIT 许可证](LICENSE)
+![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=fff)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)
 
-[桌面查看器](#桌面查看器) · [Python 库](#python-库) · [接口参考](#公开接口) · [示例](#测试与示例) · [English](README.md)
-
+[简体中文](README.zh-CN.md)
+|
+[English](README.md)
 </div>
 
 ![emote-py 流程示意：PSB 资源、时间轴曲线与 OpenGL 网格](docs/readme-banner.svg)
@@ -31,6 +32,8 @@
 ## 快速上手
 
 ### 桌面查看器
+
+![viewer](./docs/viewer.png)
 
 获取源码后，在仓库根目录运行：
 
@@ -221,3 +224,19 @@ model.SetPhysicsDepth(None)    # 恢复完整链条
 ## 许可证
 
 emote-py 使用 [MIT 许可证](LICENSE)。
+
+---
+
+<div align="center">
+
+<a href="https://www.star-history.com/?type=date&repos=HeavyNotFat%2Femote-py">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=HeavyNotFat/emote-py&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=HeavyNotFat/emote-py&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=HeavyNotFat/emote-py&type=date&legend=top-left" />
+ </picture>
+</a>
+
+<sub>如果这个项目对你有帮助，点个 ⭐ 就是最大的支持。</sub>
+
+</div>
