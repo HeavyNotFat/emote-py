@@ -122,8 +122,11 @@ Run the demos from the repository root. For example:
 ```powershell
 python examples/pyqt5_operation.py
 python examples/pyqt5_physics_example.py
+python examples/pyqt5_lip_sync.py
 python examples/pyqt5_canvas_recording.py
 ```
+
+The lip-sync example has only Play and Stop. It uses the bundled model and test WAV and drives `face_talk` (0–5). To use different assets or settings, edit the constants at the top of the script.
 
 Canvas recording requires PyQt5 and FFmpeg with `libx264` on `PATH`. Load a model, choose **30 or 60 fps**, select a destination with **录制…** (Record), then click **停止并导出** (Stop and export). The MP4 contains the OpenGL canvas and its background, not the toolbar, desktop, or audio. Resizing the canvas or minimizing the window stops and saves the recording.
 

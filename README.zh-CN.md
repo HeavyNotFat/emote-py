@@ -122,8 +122,11 @@ document = ReadPsb("examples/chara.psb")
 ```powershell
 python examples/pyqt5_operation.py
 python examples/pyqt5_physics_example.py
+python examples/pyqt5_lip_sync.py
 python examples/pyqt5_canvas_recording.py
 ```
+
+口型同步示例只有「播放」和「停止」，使用附带模型和测试 WAV，固定驱动 `face_talk`（0–5）。更换素材或参数时，修改脚本顶部的常量。
 
 画布录制需要 PyQt5 和 `PATH` 中带 `libx264` 的 FFmpeg。打开模型后，选择 **30 / 60 fps**，点「录制…」选择保存位置，然后点「停止并导出」。MP4 只包含 OpenGL 画布（含背景），不包含工具栏、桌面和音轨。改变画布尺寸或最小化窗口会结束本次录制并保存已捕获的部分。
 

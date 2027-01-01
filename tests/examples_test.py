@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,6 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import numpy as np
 from PyQt5.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt5.QtGui import QMouseEvent
+from PyQt5.QtMultimedia import QMediaPlayer
 from PyQt5.QtWidgets import QApplication, QToolBar
 
 from examples import (
@@ -104,13 +106,7 @@ class QtExampleTests(unittest.TestCase):
         mask.setChecked(False)
         self.emote.SetMask.assert_called_with(None)
 
-    def test_lip_sync_uses_model_parameter_even_without_default_metadata(self) -> None:
-        self.emote.LoadModelJson.return_value = SimpleNamespace(
-            metadata={},
-            objects={"actor": {"motion": {"base": {"parameter": [
-                {"id": "jaw_open_custom", "rangeBegin": -4, "rangeEnd": 20},
-            ]}}}},
-        )
+    def test_lip_sync_has_two_controls_and_uses_the_player_clock(self) -> None:
         self.emote.LipSyncAsync = AsyncMock(return_value=1.0)
         player = Mock()
         player.isAvailable.return_value = True
@@ -121,33 +117,51 @@ class QtExampleTests(unittest.TestCase):
             patch.object(pyqt5_lip_sync, "Model", return_value=self.emote) as renderer,
         ):
             window = pyqt5_lip_sync.LipSyncWindow(self.path)
-            self.addCleanup(window.close)
-            self._check_opaque(window, renderer)
-            self.assertEqual(window.parameter_combo.currentText(), "")
-            window.wav_path = Path("speech.wav")
-            window.start_sync()
-            self.emote.LipSyncAsync.assert_not_called()
-            self.assertIn("口型参数名", window.statusBar().currentMessage())
-            window.parameter_combo.setCurrentIndex(window.parameter_combo.findText("jaw_open_custom"))
-            self.assertEqual((window.closed_edit.text(), window.opened_edit.text()), ("-4", "20"))
-            window.opened_edit.setText("-4")
-            window.start_sync()
-            self.emote.LipSyncAsync.assert_not_called()
-            self.assertIn("不同", window.statusBar().currentMessage())
-            window.opened_edit.setText("18")
+        self.addCleanup(window.close)
+        self._check_opaque(window, renderer)
+        play, stop = window.findChild(QToolBar).actions()
+        self.assertEqual((play.text(), stop.text()), ("播放", "停止"))
+        self.assertFalse(stop.isEnabled())
+        play.trigger()
+        player.play.assert_not_called()
+        window.tick()
+        self.emote.LipSyncAsync.assert_awaited_once()
+        args, kwargs = self.emote.LipSyncAsync.call_args
+        self.assertEqual(args, (pyqt5_lip_sync.WAV_PATH,))
+        self.assertEqual((kwargs["parameter"], kwargs["closed"], kwargs["opened"]), ("face_talk", 0.0, 5.0))
+        self.assertEqual(kwargs["clock"](), 0.25)
+        player.position.return_value = 650
+        self.assertEqual(kwargs["clock"](), 0.65)
+        player.play.assert_called_once_with()
+        on_status = player.mediaStatusChanged.connect.call_args.args[0]
+        on_status(QMediaPlayer.EndOfMedia)
+        player.stop.assert_called_once_with()
+        self.emote.StopLipSync.assert_called_once_with()
+        self.assertTrue(play.isEnabled())
+        self.assertFalse(stop.isEnabled())
 
-            window.start_sync()
-            player.play.assert_not_called()
+    def test_lip_sync_stop_cancels_pending_analysis(self) -> None:
+        async def pending_analysis(*args, **kwargs):
+            await asyncio.Future()
+
+        self.emote.LipSyncAsync = AsyncMock(side_effect=pending_analysis)
+        player = Mock()
+        with (
+            patch.object(pyqt5_lip_sync, "QMediaPlayer", return_value=player),
+            patch.object(pyqt5_lip_sync, "Model", return_value=self.emote),
+        ):
+            window = pyqt5_lip_sync.LipSyncWindow(self.path)
+            self.addCleanup(window.close)
+            play, stop = window.findChild(QToolBar).actions()
+            play.trigger()
             window.tick()
             self.emote.LipSyncAsync.assert_awaited_once()
-            self.assertEqual(self.emote.LipSyncAsync.call_args.kwargs["parameter"], "jaw_open_custom")
-            self.assertEqual(self.emote.LipSyncAsync.call_args.kwargs["closed"], -4)
-            self.assertEqual(self.emote.LipSyncAsync.call_args.kwargs["opened"], 18)
-            self.assertEqual(self.emote.LipSyncAsync.call_args.kwargs["clock"](), 0.25)
-            player.play.assert_called_once_with()
-            window.stop_playback()
-            player.stop.assert_called_once_with()
+            stop.trigger()
+            window.tick()
+            player.play.assert_not_called()
             self.emote.StopLipSync.assert_called_once_with()
+            self.assertTrue(play.isEnabled())
+            self.assertFalse(stop.isEnabled())
 
     def test_physics_example_groups_outputs_and_toggles_physics(self) -> None:
         self.emote.timelines = [
