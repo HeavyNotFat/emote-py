@@ -173,5 +173,5 @@ if __name__ == "__main__":
     QSurfaceFormat.setDefaultFormat(_surface_format())
     app = QApplication([])
     window = DesktopPetEmote()
-    window.showFullScreen()
+    window.show()
     raise SystemExit(app.exec_())

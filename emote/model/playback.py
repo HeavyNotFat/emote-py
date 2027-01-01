@@ -146,13 +146,6 @@ class PlaybackMixin(ModelBase):
     def UpdatePose(self, deltaSecs: float) -> None:
         self._advance(float(deltaSecs))
 
-    def SetAutoBreath(self, on: bool) -> None:
-        """兼容旧版自动呼吸开关。
-
-        :param on: 是否启用自动呼吸
-        """
-        self.SetAutoBreathEnable(on)
-
     def SetAutoBreathEnable(self, enable: bool) -> None:
         """切换自动呼吸；没有可用参数的模型不会改变姿态。
 
@@ -161,13 +154,7 @@ class PlaybackMixin(ModelBase):
         if self._breath.SetEnable(enable):
             self._pose_dirty = True
 
-    def SetAutoBlink(self, on: bool) -> None:
-        self._set_blink_enabled(on)
-
     def SetAutoBlinkEnable(self, enable: bool) -> None:
-        self._set_blink_enabled(enable)
-
-    def SetAutoEyeBlinkEnable(self, enable: bool) -> None:
         self._set_blink_enabled(enable)
 
     def Touch(
@@ -244,9 +231,9 @@ class PlaybackMixin(ModelBase):
     def StartRandomMotion(
         self,
         group: str | None = None,
-        priority: int = 3,
         onStart: Callable[..., None] | None = None,
         onFinish: Callable[..., None] | None = None,
+        *_, **__
     ) -> None:
         model = self._model
         if model is None:
@@ -276,7 +263,8 @@ class PlaybackMixin(ModelBase):
     def ResetPose(self) -> None:
         self._set_timeline(None)
 
-    def LoadExtraMotion(self, group: str, path: str | Path) -> int:
+    @staticmethod
+    def LoadExtraMotion(*_, **__) -> int:
         return 0
 
     def GetMotionGroupCount(self) -> int:
@@ -286,7 +274,8 @@ class PlaybackMixin(ModelBase):
         label = str(group)
         return sum(1 for timeline in self.timelines if timeline.label == label or timeline.label.startswith(label))
 
-    def GetMotionSound(self, group: str, no: int) -> str:
+    @staticmethod
+    def GetMotionSound(*_, **__) -> str:
         return ""
 
     def GetMotions(self) -> dict[str, list[dict[str, str]]]:
@@ -329,8 +318,9 @@ class PlaybackMixin(ModelBase):
     def GetExpressions(self) -> list[str]:
         return [timeline.label for timeline in self.timelines]
 
-    def LoadExtraExpression(self, id: str, path: str | Path) -> None:
-        self._expression_id = str(id)
+    def LoadExtraExpression(self, id_: str, *_, **__) -> None:
+        self._expression_id = str(id_)
 
-    def HasMocConsistencyFromFile(self, name: str | Path) -> bool:
+    @staticmethod
+    def HasMocConsistencyFromFile(name: str | Path) -> bool:
         return Path(name).is_file()
