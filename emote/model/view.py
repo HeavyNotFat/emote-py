@@ -57,9 +57,10 @@ class ViewMixin(ModelBase):
         if degrees != self._rotation:
             self._rotation = degrees
             self._pose_dirty = True
-
-    def GetMvp(self) -> tuple[float, ...]:
-        return (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+    
+    @staticmethod
+    def GetMvp() -> tuple[float, ...]:
+        return 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0
 
     def GetCanvasSize(self) -> tuple[float, float]:
         return float(self._width), float(self._height)
@@ -67,7 +68,8 @@ class ViewMixin(ModelBase):
     def GetCanvasSizePixel(self) -> tuple[float, float]:
         return float(self._width) * self._dpr, float(self._height) * self._dpr
 
-    def GetPixelsPerUnit(self) -> int:
+    @staticmethod
+    def GetPixelsPerUnit() -> int:
         return 1
 
     def FitView(self) -> None:

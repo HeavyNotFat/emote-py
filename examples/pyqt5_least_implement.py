@@ -11,10 +11,13 @@ class LeastImplement(QOpenGLWidget):
     def __init__(self):
         super().__init__()
         self.setMouseTracking(True)
-        self.model = emote.LAppModel("chara.psb")
+        self.model = emote.LAppModel()
         self.model.SetMouseFollow(True)
-        
+
         self.startTimer(10)
+
+    def initializeGL(self) -> None:
+        self.model.LoadModel("chara.psb")
 
     def timerEvent(self, a0, /):
         self.update()
