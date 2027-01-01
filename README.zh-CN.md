@@ -114,6 +114,7 @@ document = ReadPsb("examples/chara.psb")
 | **动画与效果** | [PyQt5 效果演示](examples/pyqt5_operation.py) · [物理](examples/pyqt5_physics_example.py) |
 | **窗口与材质** | [透明窗口](examples/pyqt5_translucent_background.py) · [桌宠](examples/pyqt5_desktop_pet.py) · [乘色与遮罩](examples/pyqt5_color_mask.py) |
 | **交互** | [命中检测](examples/pyqt5_model_area.py) · [WAV 口型同步](examples/pyqt5_lip_sync.py) |
+| **导出视频** | [PyQt5 画布录制](examples/pyqt5_canvas_recording.py) |
 | **PSB 资源** | [压缩与还原](examples/psb_compression.py) |
 
 从仓库根目录运行示例，例如：
@@ -121,7 +122,10 @@ document = ReadPsb("examples/chara.psb")
 ```powershell
 python examples/pyqt5_operation.py
 python examples/pyqt5_physics_example.py
+python examples/pyqt5_canvas_recording.py
 ```
+
+画布录制需要 PyQt5 和 `PATH` 中带 `libx264` 的 FFmpeg。打开模型后，选择 **30 / 60 fps**，点「录制…」选择保存位置，然后点「停止并导出」。MP4 只包含 OpenGL 画布（含背景），不包含工具栏、桌面和音轨。改变画布尺寸或最小化窗口会结束本次录制并保存已捕获的部分。
 
 [开发文档](DEV.md)列出了示例和测试所需的依赖。测试默认使用 `examples/chara.psb`，可设置 `EMOTE_MODELS_DIR` 或 `EMOTE_TEST_MODEL` 覆盖模型位置。
 

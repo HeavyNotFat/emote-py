@@ -114,6 +114,7 @@ document = ReadPsb("examples/chara.psb")
 | **Motion and effects** | [PyQt5 operation](examples/pyqt5_operation.py) · [Physics](examples/pyqt5_physics_example.py) |
 | **Windows and materials** | [Transparent window](examples/pyqt5_translucent_background.py) · [Desktop pet](examples/pyqt5_desktop_pet.py) · [Color and mask](examples/pyqt5_color_mask.py) |
 | **Interaction** | [Hit testing](examples/pyqt5_model_area.py) · [WAV lip sync](examples/pyqt5_lip_sync.py) |
+| **Video export** | [PyQt5 canvas recording](examples/pyqt5_canvas_recording.py) |
 | **PSB resources** | [Compression and restoration](examples/psb_compression.py) |
 
 Run the demos from the repository root. For example:
@@ -121,7 +122,10 @@ Run the demos from the repository root. For example:
 ```powershell
 python examples/pyqt5_operation.py
 python examples/pyqt5_physics_example.py
+python examples/pyqt5_canvas_recording.py
 ```
+
+Canvas recording requires PyQt5 and FFmpeg with `libx264` on `PATH`. Load a model, choose **30 or 60 fps**, select a destination with **录制…** (Record), then click **停止并导出** (Stop and export). The MP4 contains the OpenGL canvas and its background, not the toolbar, desktop, or audio. Resizing the canvas or minimizing the window stops and saves the recording.
 
 The [development guide (简体中文)](DEV.md) covers the dependencies for demos and tests. Test models default to `examples/chara.psb`; set `EMOTE_MODELS_DIR` or `EMOTE_TEST_MODEL` to override the location.
 
@@ -241,4 +245,3 @@ emote-py is available under the [MIT License](LICENSE).
 <sub>If this project is helpful you, stared 🌟 it will be the best way to support</sub>
 
 </div>
-
