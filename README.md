@@ -82,6 +82,7 @@ model.LoadModelJson("examples/chara.psb")
 model.Resize(640, 720)
 model.SetScale(1.2)
 model.Rotate(15)
+width, height = model.GetModelSize()
 
 # Inside your host's render callback, with its OpenGL context current:
 model.Update()
@@ -133,7 +134,7 @@ Canvas recording requires PyQt5 and FFmpeg with `libx264` on `PATH`. Load a mode
 The [development guide (简体中文)](DEV.md) covers the dependencies for demos and tests. Test models default to `examples/chara.psb`; set `EMOTE_MODELS_DIR` or `EMOTE_TEST_MODEL` to override the location.
 
 ```powershell
-python -m unittest tests.asset_test tests.effects_test tests.view_test
+python -m unittest tests.asset_test tests.bounds_test tests.effects_test tests.view_test
 python -m unittest tests.compression_test tests.hit_test tests.lip_sync_test tests.material_test
 python -m unittest tests.examples_test tests.transparent_test
 python -m unittest tests.pyqt5_test -v
@@ -173,9 +174,9 @@ python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 | Method | Description |
 | - | - |
 | `Update(deltaSecs=-1.0)` | Advances the timeline and enabled effects. |
-| `UpdateMotion(deltaSecs)`, `UpdateDrag(deltaSecs)`, `UpdateBreath(deltaSecs)`, `UpdateBlink(deltaSecs)`, `UpdateExpression(deltaSecs)`, `UpdatePhysics(deltaSecs)`, `UpdatePose(deltaSecs)` | Advance the corresponding subsystem. |
+| `UpdateMotion(deltaSecs)`, `UpdateDrag(deltaSecs)`, `UpdateBreath(deltaSecs)`, `UpdateBlink(deltaSecs)`, `UpdateExpression(deltaSecs)`, `UpdatePhysics(deltaSecs)`, `UpdatePose(deltaSecs)` | Compatibility entry points for the same frame update. Call just one per frame; `UpdateMotion()` also reports whether that update changed the pose. |
 | `StartMotion(group, no=0, priority=3, onStart=None, onFinish=None)` | Starts a timeline by label, label prefix, or fallback index. |
-| `StartRandomMotion(group=None, priority=3, onStart=None, onFinish=None)` | Starts a random timeline. |
+| `StartRandomMotion(group=None, onStart=None, onFinish=None)` | Starts a random timeline. |
 | `IsMotionFinished()` / `StopAllMotions()` | Queries or stops motion playback. |
 | `GetMotionGroupCount()`, `GetMotionCount(group)`, `GetMotionSound(group, no)`, `GetMotions()`, `GetMotionGroups()` | Motion queries. |
 | `SetExpression(expressionID, fadeoutMs=-1.0)` / `SetRandomExpression(fadeoutMs=-1.0)` | Starts a timeline as an expression. |
@@ -208,10 +209,13 @@ No parameter-name translation is performed.
 | `HitTest(x, y)`, `HitPart(x, y, topOnly=False)`, `HitDrawable(x, y, topOnly=False)`, `IsAreaHit(area, x, y)`, `IsPartHit(index, x, y)`, `IsDrawableHit(index, x, y)`, `Touch(x, y, onStart=None, onFinish=None)` | Local viewport hit testing. |
 | `IsInModelArea(x, y)` with `SetViewportOrigin(x, y)` | Global-coordinate hit testing. |
 | `SetOffset(dx, dy)`, `SetOffsetX(x)`, `SetOffsetY(y)`, `SetScale(scale)`, `SetScaleX(scale)`, `SetScaleY(scale)`, `Rotate(degrees)`, `GetMvp()`, `GetCanvasSize()`, `GetCanvasSizePixel()`, `GetPixelsPerUnit()` | View controls. |
+| `GetModelSize(*, clip_to_viewport=False)`, `GetModelBounds(*, clip_to_viewport=False)` | Return the tight `(width, height)` or `(left, top, right, bottom)` in logical pixels, with exclusive right and bottom edges. With no visible pixels, return `(0, 0)` or `None`, respectively. |
 | `FitView()`, `PanBy(dx, dy)`, `ZoomBy(factor)` | Relative view controls. |
-| `SetPhysics(enabled=True)`, `SetMouseFollow(enabled=True)`, `Drag(x, y)`, `SetAutoBreathEnable(enable)`, `SetAutoBlinkEnable(enable)`, `SetAutoBlink(on)`, `SetAutoBreath(on)`, `SetAutoEyeBlinkEnable(enable)` | Effect controls. |
+| `SetPhysics(enabled=True)`, `SetMouseFollow(enabled=True)`, `Drag(x, y)`, `SetAutoBreathEnable(enable)`, `SetAutoBlinkEnable(enable)` | Effect controls. |
 | `SetColor(color=None)`, `SetMask(image=None, *, rect=None)` | Runtime tint and viewport alpha mask. |
 | `LipSyncAsync(path, *, parameter=None, closed=None, opened=None, clock=None)`, `StopLipSync()` | Asynchronous WAV-driven mouth control. |
+
+The measurement needs no OpenGL context. It uses the current pose and view transform, sampling base-level texture alpha at logical pixel centers. Part opacity, tint alpha, and masks affect the result; the background and transparent padding do not. Pass `clip_to_viewport=True` to exclude pixels outside the viewport.
 
 Automatic breathing is off by default. Use `model.SetAutoBreathEnable(True)` to turn it on, `model.SetAutoBreathEnable(False)` to turn it off, and `model.auto_breath_enabled` to read the setting. It prefers a dedicated breathing parameter and can fall back to small `body_UD` movements. If the model has neither, enabling it does not change the pose.
 

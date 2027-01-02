@@ -26,19 +26,24 @@ class BreathSystem:
     """在模型已有的呼吸或身体上下参数上叠加缓慢起伏。"""
 
     def __init__(self) -> None:
+        """创建尚未启用、也未绑定模型参数的自动呼吸系统。"""
         self._enabled = False
         self._control: _BreathControl | None = None
         self._elapsed = 0.0
 
     @property
     def enabled(self) -> bool:
-        """返回自动呼吸开关状态。"""
+        """读取自动呼吸开关，不检查模型是否提供可用的参数。
+
+        :returns: 已启用自动呼吸时为 ``True``。
+        """
         return self._enabled
 
     def Reset(self, metadata: dict[str, Any] | None = None) -> None:
         """选择新模型的参数并重置呼吸相位，不更改开关。
 
-        :param metadata: PSB 元数据；None 表示清空参数
+        :param metadata: PSB 元数据；只选用关键帧范围非零的呼吸或身体上下参数，
+            ``None`` 表示清空绑定。
         """
         self._control = None
         self._elapsed = 0.0
@@ -96,8 +101,8 @@ class BreathSystem:
     def Update(self, seconds: float) -> bool:
         """按模型更新步长推进呼吸相位。
 
-        :param seconds: 距离上次更新的秒数
-        :returns: 有效呼吸相位是否变化
+        :param seconds: 距离上次更新的秒数；忽略非正或非有限的步长。
+        :returns: 已启用且有可用参数时，四秒周期内的相位是否发生变化。
         """
         if not self._enabled or self._control is None or not math.isfinite(seconds) or seconds <= 0.0:
             return False
@@ -148,17 +153,15 @@ class _BlinkControl:
 
 
 class BlinkSystem:
-    """
-    根据模型的 eyeControl 元数据生成自动眨眼。
+    """根据模型的 ``eyeControl`` 元数据生成自动眨眼。
 
-    系统只产生控制参数 ``face_eye_open`` 一类覆盖值；它不修改模型资源，
+    只生成 ``face_eye_open`` 一类姿态参数的覆盖值，不修改模型资源。
     """
 
     def __init__(self, rng: random.Random | None = None) -> None:
-        """
-        创建未启用且未加载控制规则的自动眨眼系统。
+        """创建未启用、未加载控制规则的自动眨眼系统。
 
-        :param rng: 可选的随机数生成器；用于选择下一次眨眼的时间间隔
+        :param rng: 用于选择眨眼间隔的随机数生成器；``None`` 时创建独立的生成器。
         """
         self._enabled = False
         self._controls: list[_BlinkControl] = []
@@ -166,13 +169,18 @@ class BlinkSystem:
 
     @property
     def enabled(self) -> bool:
-        """返回自动眨眼系统是否启用。"""
+        """读取自动眨眼开关，不检查模型是否提供可用的规则。
+
+        :returns: 已启用自动眨眼时为 ``True``。
+        """
         return self._enabled
 
     def Reset(self, metadata: dict[str, Any] | None = None) -> None:
-        """重新读取 eyeControl 配置并重置眨眼计时器。
+        """重新读取眨眼规则并重置计时器，不更改开关。
 
-        :param metadata: PSB 的 metadata 字典；None 表示清空规则
+        :param metadata: 含 ``eyeControl`` 配置的 PSB 元数据；``None`` 表示清空规则。
+        :raises TypeError: 非空的 ``eyeControl`` 不可迭代，或数值字段的类型不支持转换。
+        :raises ValueError: 规则中的数值字符串无法解析。
         """
         self._controls = []
         source = (metadata or {}).get("eyeControl") or []
@@ -209,8 +217,8 @@ class BlinkSystem:
     def Update(self, seconds: float) -> bool:
         """按真实经过秒数推进眨眼状态。
 
-        :param seconds: 经过的秒数，内部按 60 Hz 的 tick 推进
-        :returns: 眨眼插值帧是否发生变化
+        :param seconds: 经过的有限秒数，按 60 Hz 计时；负值按零处理。
+        :returns: 至少一个启用眨眼的控制项的插值帧变化超过容差时为 ``True``。
         """
         if not self._enabled:
             return False
@@ -228,7 +236,7 @@ class BlinkSystem:
     def Apply(self, parameters: dict[str, float]) -> None:
         """把眨眼结果叠加到参数字典中的受控标签上。
 
-        :param parameters: 已经在时间轴和手工覆盖之后的生效参数
+        :param parameters: 时间轴和手工覆盖之后的生效参数；就地修改，保留超出规则区间的值。
         """
         if not self._enabled:
             return

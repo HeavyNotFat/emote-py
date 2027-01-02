@@ -116,18 +116,28 @@ def _mask_pixels(image: QImage) -> np.ndarray:
 
 class _ElidedLabel(QLabel):
     def __init__(self) -> None:
+        """创建允许中间省略的纯文本标签，避免长文本撑宽容器。"""
         super().__init__()
         self._full_text = ""
         self.setTextFormat(Qt.PlainText)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 
     def set_full_text(self, text: str, tooltip: str = "") -> None:
+        """更新原始文本，并按标签当前宽度重新截断显示内容。
+
+        :param text: 不省略的完整文本，也用作无障碍名称。
+        :param tooltip: 提示文本；为空时使用完整文本。
+        """
         self._full_text = text
         self.setToolTip(tooltip or text)
         self.setAccessibleName(text)
         self._elide()
 
     def resizeEvent(self, event) -> None:
+        """标签尺寸改变后，根据可用宽度重新计算省略文本。
+
+        :param event: Qt 提供的尺寸变化事件。
+        """
         super().resizeEvent(event)
         self._elide()
 
@@ -152,6 +162,10 @@ class AppearancePanel(QWidget):
     message = pyqtSignal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
+        """初始化调节视图、背景、乘色和 Alpha 遮罩的面板。
+
+        :param parent: 可选的 Qt 父控件。
+        """
         super().__init__(parent)
         self._model: Model | None = None
         self._states: WeakKeyDictionary[Model, _AppearanceState] = WeakKeyDictionary()
@@ -167,6 +181,10 @@ class AppearancePanel(QWidget):
         self.set_model(None)
 
     def set_model(self, model: Model | None) -> None:
+        """切换外观编辑所绑定的模型，并按模型恢复面板状态。
+
+        :param model: 视口使用的模型运行时；为 ``None`` 时禁用面板。
+        """
         self._model = model
         self._state = self._states.setdefault(model, _AppearanceState()) if model is not None else _AppearanceState()
         background = model.background if model is not None else DEFAULT_BACKGROUND
@@ -184,6 +202,7 @@ class AppearancePanel(QWidget):
         self.refresh_view()
 
     def refresh_view(self) -> None:
+        """读取当前视图变换，不触发控件回写；无模型时显示默认值。"""
         model = self._model
         values = (1.0, 1.0, 1.0, 0.0, 0.0, 0.0)
         if model is not None:
@@ -420,6 +439,10 @@ class PartsPanel(QWidget):
     message = pyqtSignal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
+        """初始化可筛选部件并调节部件不透明度的面板。
+
+        :param parent: 可选的 Qt 父控件。
+        """
         super().__init__(parent)
         self._model: Model | None = None
         self._states: WeakKeyDictionary[Model, _PartState] = WeakKeyDictionary()
@@ -463,10 +486,15 @@ class PartsPanel(QWidget):
         self._show_parts()
 
     def set_model(self, model: Model | None) -> None:
+        """绑定模型并显示其当前姿态中的活跃部件。
+
+        :param model: 视口使用的模型运行时；为 ``None`` 时清空部件列表。
+        """
         self._model = model
         self.refresh()
 
     def refresh(self) -> None:
+        """同步活跃部件列表，切换模型或资源时清除筛选条件。"""
         model = self._model
         state = None
         if model is not None:

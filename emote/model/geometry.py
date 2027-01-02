@@ -56,6 +56,7 @@ class GeometryMixin(ModelBase):
         self.RebuildGeometry()
 
     def RebuildGeometry(self) -> None:
+        """按当前姿态重建 CPU 顶点和绘制批次，不推进时间轴或上传 GPU 资源。"""
         model = self._model
         if model is None:
             self._pose_dirty = False

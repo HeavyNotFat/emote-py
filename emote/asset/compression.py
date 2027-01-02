@@ -158,7 +158,12 @@ def _pack_resources(data: bytes, level: int) -> bytes:
 
 
 def RestorePsbResources(data: bytes) -> bytes:
-    """恢复本项目的资源压缩扩展；其他字节流原样返回。"""
+    """恢复本项目的资源压缩扩展；其他字节流原样返回。
+
+    :param data: 待检查的字节流
+    :returns: 恢复后的明文 PSB 字节；未识别到该扩展时返回原始字节
+    :raises PsbError: 扩展版本不受支持，或资源目录、内容或校验和无效
+    """
     if len(data) < 8 or not data.startswith(b"PSB\0"):
         return data
     version, flags = struct.unpack_from("<HH", data, 4)

@@ -9,12 +9,20 @@ _ANGLE = math.pi / 80.0
 
 
 def Response(displacement: float) -> float:
-    """用软饱和把模型空间位移映射到 E-mote 参数，避免大位移突然截断。"""
+    """用软饱和映射位移，避免大位移突然截断。
+
+    :param displacement: 应用规则缩放后的模型空间位移。
+    :returns: E-mote 参数单位的响应，在两端渐近 -40 和 40。
+    """
     return math.atan(1.15 * displacement * _ANGLE) / _ANGLE
 
 
 def ClampSpeed(velocity: list[float]) -> None:
-    """限制模型空间速度的模长，保留方向并防止突变锚点注入过多能量。"""
+    """限制速度模长，防止锚点突变导致摆动失控。
+
+    :param velocity: 可就地缩放的三分量速度；速度上限为每个 60 Hz 步长 512 个模型空间单位。
+    :raises ValueError: 速度分量数不是 3。
+    """
     x, y, z = velocity
     speed_squared = x * x + y * y + z * z
     if speed_squared > _MAX_SPEED * _MAX_SPEED:
@@ -31,10 +39,10 @@ def Substeps(
 ) -> Iterator[tuple[float, tuple[float, float, float]]]:
     """以一个 PSB tick 为积分上限，在前后两个模型姿态间移动锚点。
 
-    :param ticks: 待推进的时长；一个 tick 为 1/60 秒
-    :param previous: 上次有效锚点
-    :param anchor: 本次采样锚点
-    :returns: 每一子步的时间长度和结束位置
+    :param ticks: 待推进的有限时长；一个 tick 为 1/60 秒，不超过积分容差时不产生子步。
+    :param previous: 上次有效锚点的模型空间坐标。
+    :param anchor: 本次采样锚点的模型空间坐标。
+    :returns: 依次给出子步时长和该子步结束时插值锚点的迭代器。
     """
     if ticks <= 1.0:
         if ticks > _EPSILON_TICKS:

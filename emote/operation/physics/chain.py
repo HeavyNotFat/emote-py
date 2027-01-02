@@ -17,7 +17,15 @@ def StepPend(
     ticks: float,
     anchor: tuple[float, float, float],
 ) -> tuple[float, float, float] | None:
-    """按固定子步推进一条链条规则并返回最后一步的 LR、LRM、UD 输出。"""
+    """在相邻模型姿态之间插值锚点，分步推进摆锤链。
+
+    :param state: 就地更新的链条状态；首次调用将初始位置挂到锚点，只求解姿态而不积分。
+    :param params: 逐段长度、输出缩放、重力、阻尼及弯曲参数。
+    :param ticks: 本次推进的有限时长，一个 tick 为 1/60 秒。
+    :param anchor: 本次采样的模型空间锚点坐标。
+    :returns: 初始姿态或最后一个子步的 LR、LRM、UD 参数值；后续调用未产生子步时为 ``None``。
+    :raises IndexError: 推进非空链条时，缺少所需的位移缩放系数。
+    """
     if state.first_tick:
         for bob in state.bob:
             bob[0] += anchor[0]
@@ -43,11 +51,12 @@ def StepPendOnce(
 ) -> tuple[float, float, float]:
     """预测节点位置、投影长度约束，再由校正后的位置重建速度。
 
-    :param state: 按根到梢排列的模型空间节点与速度
-    :param params: 逐段长度、输出缩放、重力、阻尼及弯曲参数
-    :param ticks: 子步长度；0 只投影初始姿态并读取输出
-    :param anchor: 当前子步的固定锚点
-    :returns: 末端 LR、近根 LRM、选定节点 UD
+    :param state: 就地更新的模型空间节点和速度，均按根到梢排列。
+    :param params: 逐段长度、输出缩放、重力、阻尼及弯曲参数；缺少的段长按零处理。
+    :param ticks: 以 1/60 秒为单位的子步时长；非正时只投影位置约束并计算输出。
+    :param anchor: 当前子步的模型空间锚点，作为固定根节点的定位基准。
+    :returns: 末端 LR、近根 LRM、选定节点 UD；空链或输出均落在零值容差内时返回三个零值。
+    :raises IndexError: 有可动节点但缺少水平缩放系数，或未提供选定节点的垂直缩放系数。
     """
     points = state.bob
     if not points:
@@ -113,6 +122,10 @@ def SolveLengths(
 
     根节点的逆质量为 0，因此根段的误差全由子节点修正；其余两端质量相同，
     各承担一半。沿链就地投影会影响邻段长度，所以要迭代，而不是只做一次。
+
+    :param points: 从根到梢排列的可动节点，每项为可就地调整的模型空间坐标。
+    :param root: 独立于可动节点的固定根坐标，不随求解移动。
+    :param lengths: 从根段起逐段给出的目标长度（模型空间单位）；只处理有对应长度的节点。
     """
     for _ in range(_CONSTRAINT_ITERATIONS):
         parent = root

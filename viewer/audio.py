@@ -49,6 +49,10 @@ class AudioPanel(QWidget):
     message = pyqtSignal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
+        """初始化本地 WAV 播放和模型口型同步面板。
+
+        :param parent: 可选的 Qt 父控件。
+        """
         super().__init__(parent)
         self._model: emote.Model | None = None
         self._wav: Path | None = None
@@ -110,7 +114,9 @@ class AudioPanel(QWidget):
     def set_model(self, model: emote.Model | None) -> None:
         """停止旧口型请求，并从当前加载的模型更新参数。
 
-        :param model: Viewer 的渲染模型；传入 None 时清空模型
+        面板关闭后不再接受模型切换。
+
+        :param model: 视口使用的模型运行时；为 ``None`` 时清空模型。
         """
         if self._shut_down:
             return
@@ -134,7 +140,7 @@ class AudioPanel(QWidget):
             self.message.emit("模型已更换，旧音频已停止。")
 
     def shutdown(self) -> None:
-        """停止播放、取消分析并关闭面板的事件循环。"""
+        """停止播放、取消分析并关闭面板的事件循环；可重复调用。"""
         if self._shut_down:
             return
         self._shut_down = True

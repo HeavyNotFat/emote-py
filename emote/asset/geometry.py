@@ -86,8 +86,8 @@ class Deformer:
     def WarpPoints(self, points: np.ndarray) -> np.ndarray:
         """通过该贝塞尔变形器扭曲点集。
 
-        :param points: 图元空间的 (N, 2) 数组
-        :returns: 变形后的 (N, 2) 数组
+        :param points: 待变形的 (N, 2) 世界坐标数组
+        :returns: 变形后的 (N, 2) 数组；静止变换没有可用逆矩阵时返回原数组
         """
         if self.inverse is None:
             return points
@@ -124,7 +124,11 @@ class LayerMesh:
 
 
 def LayerChannels(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple[list[float], float, Channels]:
-    """从选中帧对读取位置、透明度和变换通道。"""
+    """从选中帧对读取位置、不透明度和变换通道。
+
+    :param pair: 起始帧、结束帧的内容字典与插值比例
+    :returns: (局部 [x, y, z] 位置, 归一化不透明度, 局部变换通道)
+    """
     first, second, fraction = pair
     a = first.get("coord") or []
 
@@ -184,7 +188,12 @@ def LayerChannels(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple[l
 
 
 def LayerMatrix(channels: Channels, layer: dict[str, Any]) -> tuple[float, float, float, float]:
-    """按图层 transformOrder 构造 2x2 变换矩阵。"""
+    """按图层指定的顺序构造 2×2 变换矩阵。
+
+    :param channels: 参与矩阵计算的旋转、缩放、倾斜和翻转通道
+    :param layer: 可通过 ``transformOrder`` 指定变换顺序的图层记录
+    :returns: (a, b, c, d)，对应矩阵的两行 (a, c) 和 (b, d)
+    """
     if channels == NEUTRAL_CHANNELS:
         return 1.0, 0.0, 0.0, 1.0
 
@@ -227,7 +236,16 @@ def ApplyTransform(
     opacity: float,
     own: Channels,
 ) -> Transform:
-    """解析继承掩码并返回该图层累积后的变换。"""
+    """解析继承掩码并返回该图层累积后的变换。
+
+    :param parent: 父图层的累积变换
+    :param layer: 提供变换顺序的当前图层记录
+    :param inheritance: 指定哪些变换通道和不透明度从父图层继承的掩码
+    :param position: 局部位置 [x, y, z]
+    :param opacity: 归一化的局部不透明度
+    :param own: 当前图层的局部变换通道
+    :returns: 累积变换，包含世界空间的位置、矩阵、深度、不透明度和变换通道
+    """
     px, py = parent.point(position[0], position[1])
     inherit_matrix = (inheritance & 0x1FC) == 0x1FC
     if inheritance & 0x400:
@@ -266,7 +284,11 @@ def ApplyTransform(
 def GridTopology(
     segments: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """返回缓存的网格坐标、三角形索引和贝塞尔权重。"""
+    """取得缓存的网格坐标、三角形索引和贝塞尔权重，同段数的结果不应就地修改。
+
+    :param segments: 网格每个轴的细分段数
+    :returns: (u 网格, v 网格, 展平的 UV 对, 展平的三角形顶点索引, 单轴三次贝塞尔权重)
+    """
     coordinates = np.linspace(0.0, 1.0, segments + 1)
     weights = np.stack(
         ((1.0 - coordinates) ** 3, 3.0 * coordinates * (1.0 - coordinates) ** 2,
@@ -295,7 +317,13 @@ def GridTopology(
 
 
 def BezierGrid(patch: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """在规则网格上计算 4x4 三次贝塞尔曲面片。"""
+    """在规则网格上计算 4×4 三次贝塞尔曲面片。
+
+    :param patch: 以 x、y 交错排列的 16 个控制点
+    :param weights: 形状为 (N, 4) 的单轴贝塞尔权重，两个轴使用同一数组
+    :returns: 分别保存 x 和 y 坐标的两个 (N, N) 网格
+    :raises ValueError: 控制点数组不能重塑为 (4, 4, 2)，或权重维度不匹配
+    """
     matrix = np.asarray(patch, dtype=np.float64).reshape(4, 4, 2)
 
     x = weights @ matrix[:, :, 0] @ weights.T
@@ -311,7 +339,11 @@ IDENTITY_PATCH = np.array(
 
 
 def MeshPatch(pair: tuple[dict[str, Any], dict[str, Any], float]) -> np.ndarray | None:
-    """读取并插值帧对中的 16 个贝塞尔控制点。"""
+    """读取并插值帧对中的 16 个贝塞尔控制点。
+
+    :param pair: 起始帧、结束帧的内容字典与插值比例
+    :returns: x、y 坐标交错排列的一维控制点数组；两帧均无足够控制点数据时返回 None
+    """
     first, second, fraction = pair
     mesh_a = first.get("mesh")
     mesh_b = second.get("mesh")
@@ -339,7 +371,11 @@ def MeshPatch(pair: tuple[dict[str, Any], dict[str, Any], float]) -> np.ndarray 
 
 @cache
 def BlankBounds(descriptor: str) -> Bounds | None:
-    """从空白图标描述字符串解析布局边界。"""
+    """从空白图标描述字符串解析布局边界。
+
+    :param descriptor: 格式为 ``width:height:originX:originY`` 的描述字符串
+    :returns: 解析后的边界；格式错误或宽、高非正时返回 None
+    """
     # 空白图标只占布局位置：格式为 width:height:originX:originY。
     parts = descriptor.split(":")
     if len(parts) != 4:
@@ -356,7 +392,12 @@ def BlankBounds(descriptor: str) -> Bounds | None:
 
 
 def CombineParentMeshes(layer_mesh: LayerMesh, patch: np.ndarray) -> np.ndarray:
-    """合并活跃父级曲面片，并把已合并父级移出变形链。"""
+    """合并活跃父级曲面片，并把已合并父级移出变形链。
+
+    :param layer_mesh: 记录父图层网格及继承链的图层状态，其继承链起点可能更新
+    :param patch: 当前图层的一维控制点坐标数组
+    :returns: 合并后的控制点；没有合并时返回原数组
+    """
     direct_parent = layer_mesh.direct_parent
 
     while direct_parent is not None:
@@ -376,7 +417,11 @@ def CombineParentMeshes(layer_mesh: LayerMesh, patch: np.ndarray) -> np.ndarray:
 
 
 def RigidTail(layer_mesh: LayerMesh) -> Deformer | None:
-    """找到仅移动图层锚点的尾段起点。"""
+    """找到仅移动图层锚点的变形链尾段。
+
+    :param layer_mesh: 记录继承链和刚性关系的图层网格状态
+    :returns: 尾段的第一个变形器；没有刚性尾段时返回 None
+    """
     boundary = layer_mesh.inherited
 
     if not layer_mesh.rigid_to_parent:

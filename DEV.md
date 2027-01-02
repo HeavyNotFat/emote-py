@@ -38,7 +38,7 @@ emote-py/
 │     │  ├─ bust.py        胸部弹簧
 │     │  ├─ chain.py       头发/配件链条约束求解
 │     │  └─ system.py      PhysicsSystem 调度与输出
-│     ├─ sensor/           指针跟随与模型命中
+│     ├─ sensor/           指针跟随、模型命中与可见边界测量
 │     ├─ lip_sync.py       异步 PCM 包络与口型推进
 │     └─ automation.py     自动呼吸与眨眼状态
 ├─ examples/               各独立 GUI 示例
@@ -74,6 +74,7 @@ emote-py/
 - 不保留命名兼容别名，不模拟目标库的包路径；模块按本项目的职责组织。
 - snake_case 仅用于内部实现、私有方法和局部变量。
 - API 名称兼容不代表功能等价：时间轴承担动作/表情，绘制图层承担部件；没有对应概念时返回空列表或中性值。
+- 公开函数和方法使用中文 reStructuredText docstring，在 `:param name:`、`:returns:` 和 `:raises Error:` 中说明适用的参数、返回和异常。
 - 修改公开方法时同步更新 `__init__.py` 导出、README 和测试。
 
 ## 开发环境与测试
@@ -90,7 +91,7 @@ python -m pip install -e ".[test]"
 核心依赖：`numpy`、`PyOpenGL`、`lz4`。测试与演示附加项：`PyQt5`、`pyopengltk`。
 
 ```powershell
-python -m unittest tests.asset_test tests.effects_test tests.view_test -v
+python -m unittest tests.asset_test tests.bounds_test tests.effects_test tests.view_test -v
 python -m unittest -v tests.compression_test tests.hit_test tests.lip_sync_test tests.material_test
 python -m unittest -v tests.examples_test tests.transparent_test
 python -m unittest tests.pyqt5_test -v

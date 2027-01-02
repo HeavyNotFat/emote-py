@@ -8,7 +8,14 @@ ALPHA_CUTOFF = 0.001
 def SampleAlpha(
     alpha: np.ndarray, u: float | np.ndarray, v: float | np.ndarray
 ) -> float | np.ndarray:
-    """按 GL_LINEAR/CLAMP_TO_EDGE 的规则读取归一化 alpha，首行为 v=0。"""
+    """按 GL_LINEAR 和 CLAMP_TO_EDGE 的规则对 Alpha 通道做双线性采样。
+
+    :param alpha: 值在 0 至 255 之间的非空二维不透明度数组
+    :param u: 归一化的横坐标，可为标量或可与 v 广播的数组
+    :param v: 归一化的纵坐标，可为标量或可与 u 广播的数组；0 对应首行
+    :returns: 0 至 1 的采样结果；标量坐标返回单值，否则返回数组
+    :raises ValueError: alpha 不是二维数组
+    """
     height, width = alpha.shape
     x = np.clip(np.asarray(u) * width - 0.5, 0, width - 1)
     y = np.clip(np.asarray(v) * height - 0.5, 0, height - 1)

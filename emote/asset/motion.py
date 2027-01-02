@@ -84,17 +84,39 @@ class Timeline:
 
 
 def Number(value: Any, default: float = 0.0) -> float:
-    """把 PSB 数值字段读取为浮点数。"""
+    """把 PSB 数值字段读取为浮点数。
+
+    :param value: 可由 float 转换的字段值，或 None
+    :param default: 字段值为 None 时使用的默认值
+    :returns: 转换后的浮点数或默认值
+    :raises TypeError: 字段类型不支持浮点数转换
+    :raises ValueError: 字段文本不是有效的浮点数
+    :raises OverflowError: 整数字段超出浮点数的表示范围
+    """
     return default if value is None else float(value)
 
 
 def Whole(value: Any, default: int = 0) -> int:
-    """把 PSB 数值字段读取为整数。"""
+    """把 PSB 数值字段读取为整数，浮点数向零截断。
+
+    :param value: 可由 int 转换的字段值，或 None
+    :param default: 字段值为 None 时使用的默认值
+    :returns: 转换后的整数或默认值
+    :raises TypeError: 字段类型不支持整数转换
+    :raises ValueError: 字段文本不是有效的整数字面量，或字段值为 NaN
+    :raises OverflowError: 字段值为无穷大
+    """
     return default if value is None else int(value)
 
 
 def Lerp(first: _Number, last: _Number, fraction: float) -> _Number:
-    """对两个数值做线性插值。"""
+    """对两个数值做线性插值。
+
+    :param first: 起始数值或数组
+    :param last: 结束数值或形状可与起始值广播的数组
+    :param fraction: 插值比例；超出 0 至 1 时会线性外推
+    :returns: 插值后的数值或数组
+    """
     return first + (last - first) * fraction
 
 
@@ -236,7 +258,16 @@ def SelectFrame(
 
 
 def Field(pair: tuple[dict[str, Any], dict[str, Any], float], key: str, default: float) -> float:
-    """读取帧字段并在两个关键帧之间插值。"""
+    """读取帧字段并在两个关键帧之间插值。
+
+    :param pair: 起始帧、结束帧的内容字典与插值比例
+    :param key: 数值字段名
+    :param default: 字段缺失或为 None 时使用的数值
+    :returns: 插值后的字段值；帧对指向同一帧时直接返回该帧字段值
+    :raises TypeError: 字段类型不支持浮点数转换
+    :raises ValueError: 字段文本不是有效的浮点数
+    :raises OverflowError: 整数字段超出浮点数的表示范围
+    """
     first, second, fraction = pair
     a = Number(first.get(key), default)
     if second is first:
@@ -246,7 +277,11 @@ def Field(pair: tuple[dict[str, Any], dict[str, Any], float], key: str, default:
 
 
 def FrameIcon(pair: tuple[dict[str, Any], dict[str, Any], float]) -> tuple[str, str]:
-    """返回选中帧对中的图集源名和图标名。"""
+    """读取选中帧对起始帧的图集源名和图标名。
+
+    :param pair: 起始帧、结束帧的内容字典与插值比例
+    :returns: (图集源名, 图标名)，缺失或不是字符串的值用空字符串表示
+    """
     first = pair[0]
     src, icon = first.get("src"), first.get("icon")
     return src if isinstance(src, str) else "", icon if isinstance(icon, str) else ""

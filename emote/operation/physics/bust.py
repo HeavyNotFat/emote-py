@@ -12,7 +12,14 @@ def StepBust(
     ticks: float,
     anchor: tuple[float, float, float],
 ) -> tuple[float, float] | None:
-    """按固定子步推进一条胸部弹簧规则并返回最后一步的 LR/UD 输出。"""
+    """在相邻模型姿态之间插值锚点，分步推进胸部弹簧。
+
+    :param state: 就地更新的弹簧状态；首次调用只初始化锚点关联，不积分。
+    :param params: 弹簧、重力、阻尼和输出缩放参数。
+    :param ticks: 本次推进的有限时长，一个 tick 为 1/60 秒。
+    :param anchor: 本次采样的模型空间锚点坐标。
+    :returns: 初始姿态或最后一个子步的 LR、UD 参数值；后续调用未产生子步时为 ``None``。
+    """
     if state.group_first_tick:
         state.group_first_tick = False
         state.last_anchor = anchor
@@ -33,11 +40,11 @@ def StepBustOnce(
 ) -> tuple[float, float]:
     """以运动锚点为弹簧支点，执行一次半隐式欧拉积分。
 
-    :param state: 保存支点、质点位置、速度和静止垂向偏移的状态
-    :param params: 拉回支点的弹簧系数、下向重力、阻尼和输出缩放
-    :param ticks: 积分长度，单位为一个 60 Hz 步长
-    :param anchor: 当前子步中由模型姿态决定的锚点
-    :returns: 用模型参数单位表示的 LR 和 UD 值
+    :param state: 就地更新的弹簧状态，保存支点、质点位置、速度和静止垂向偏移。
+    :param params: 弹簧系数、沿 y 轴的重力、阻尼和输出缩放参数。
+    :param ticks: 以 1/60 秒为单位的积分时长；非正时只处理支点并计算输出。
+    :param anchor: 当前子步中由模型姿态决定的模型空间锚点。
+    :returns: 按模型参数单位表示的水平 LR 和垂直 UD 值。
     """
     root, bob, velocity = state.root, state.bob, state.vel
     if state.controller_first_tick:

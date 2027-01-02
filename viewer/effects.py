@@ -18,6 +18,7 @@ class EffectsPanel(QWidget):
     touch_changed = pyqtSignal(bool)
 
     def __init__(self) -> None:
+        """初始化姿态自动化、物理设置和预览交互面板。"""
         super().__init__()
         self._model: Model | None = None
         self._output_rows: list[tuple[str, QTableWidgetItem]] = []
@@ -92,6 +93,10 @@ class EffectsPanel(QWidget):
         self.set_model(None)
 
     def set_model(self, model: Model | None) -> None:
+        """绑定模型并同步效果开关、物理设置和输出通道。
+
+        :param model: 视口使用的模型运行时；为 ``None`` 时禁用面板并清空输出。
+        """
         self._model = model
         self.setEnabled(model is not None)
         rows = []
@@ -124,6 +129,7 @@ class EffectsPanel(QWidget):
             self.changed.emit()
 
     def refresh(self) -> None:
+        """显示模型最近一次物理计算的输出；尚无数值的通道显示占位符。"""
         if self._model is not None:
             outputs = self._model.physics_outputs
             for name, item in self._output_rows:

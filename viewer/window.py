@@ -26,6 +26,7 @@ SAMPLE_MODEL = Path(__file__).resolve().parent.parent / "examples" / "chara.psb"
 
 class ViewerWindow(QMainWindow):
     def __init__(self) -> None:
+        """创建查看器主窗口并启动预览和检查器的刷新定时器。"""
         super().__init__()
         self.setWindowTitle("EmoteViewer · emote-py")
         self.resize(1240, 820)
@@ -110,14 +111,29 @@ class ViewerWindow(QMainWindow):
 
     @property
     def model(self) -> Model | None:
+        """获取视口当前绑定的模型。
+
+        :returns: 当前模型运行时；尚未加载时为 ``None``。
+        """
         return self.viewport.emote
 
     @property
     def busy(self) -> bool:
+        """提供用于限制文件操作和窗口关闭的任务状态。
+
+        :returns: 后台文件任务尚未清理时为 ``True``。
+        """
         return self._job is not None
 
     def open_model(self, path: str | Path) -> bool:
-        """在后台准备 CPU 侧模型，成功后才切换正在查看的模型。"""
+        """在后台准备 CPU 侧模型，成功后才切换正在查看的模型。
+
+        加载失败由窗口报告，不会卸载当前模型。
+
+        :param path: 要打开的本地 PSB 路径，支持展开开头的 ``~``。
+        :returns: 成功启动后台任务时为 ``True``；窗口已有文件任务时为 ``False``。
+        :raises RuntimeError: 无法展开路径中的用户主目录时。
+        """
         path = Path(path).expanduser()
         previous = self.model
         settings = {} if previous is None else {
@@ -138,6 +154,7 @@ class ViewerWindow(QMainWindow):
         return self._start_job(f"正在打开 {path.name}…", prepare, self._load_ready)
 
     def clear_model(self) -> None:
+        """卸载当前模型；后台文件任务尚未结束时保留现有模型。"""
         if not self.busy:
             self._replace_model(None)
             self._report("已卸载模型")
@@ -421,16 +438,28 @@ class ViewerWindow(QMainWindow):
         return None
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        """仅在窗口空闲且拖入单个本地 PSB 文件时接受拖放。
+
+        :param event: Qt 提供的拖入事件，用于读取所拖文件的地址。
+        """
         if not self.busy and self._dropped_path(event) is not None:
             event.setDropAction(Qt.CopyAction)
             event.accept()
 
     def dropEvent(self, event: QDropEvent) -> None:
+        """尝试在后台打开拖入的 PSB，并仅在任务启动后接受放下操作。
+
+        :param event: Qt 提供的放下事件，用于读取所拖文件的地址。
+        """
         if (path := self._dropped_path(event)) is not None and self.open_model(path):
             event.setDropAction(Qt.CopyAction)
             event.accept()
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        """文件任务尚未结束时拒绝关闭，否则停止刷新并清理音频和渲染资源。
+
+        :param event: Qt 提供的关闭事件；窗口忙时将忽略该事件。
+        """
         if self.busy:
             self._report("文件任务正在运行，请等待完成后再关闭。")
             event.ignore()

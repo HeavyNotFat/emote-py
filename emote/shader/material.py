@@ -20,6 +20,12 @@ class AlphaMask:
     rect: _RECT | None
 
     def Bounds(self, width: int, height: int) -> _RECT:
+        """解析遮罩在视口中的矩形。
+
+        :param width: 视口逻辑宽度，用于未显式设置遮罩矩形时
+        :param height: 视口逻辑高度，用于未显式设置遮罩矩形时
+        :returns: 以逻辑像素表示的 (左, 上, 宽, 高)
+        """
         return self.rect or (0.0, 0.0, float(width), float(height))
 
 
@@ -27,6 +33,7 @@ class Material:
     """管理一次绘制共用的乘色、遮罩采样和遮罩纹理生命周期。"""
 
     def __init__(self) -> None:
+        """创建原色、无遮挡的材质，不分配 GPU 资源。"""
         self._color = _WHITE
         self._mask: AlphaMask | None = None
         self._uploaded_mask: AlphaMask | None = None
@@ -34,6 +41,11 @@ class Material:
         self._color_location = self._sampler_location = self._rect_location = -1
 
     def SetColor(self, color: tuple[float, ...] | None) -> None:
+        """保存模型图层使用的乘色。
+
+        :param color: 0 至 255 的 RGB 或 RGBA；None 恢复原色
+        :raises ValueError: 颜色分量数量或范围无效
+        """
         if color is None:
             self._color = _WHITE
             return
@@ -74,25 +86,45 @@ class Material:
             pixels *= 255
         self._mask = AlphaMask(pixels, rect)
 
-    def AlphaAt(self, x: float, y: float, width: int, height: int) -> float:
-        """供命中检测使用，复现片元着色器的遮罩坐标与线性采样规则。"""
+    def AlphaAt(
+        self, x: float | np.ndarray, y: float | np.ndarray, width: int, height: int
+    ) -> float | np.ndarray:
+        """返回整体不透明度与遮罩覆盖度的乘积，遮罩矩形外为 0。
+
+        :param x: 一个或多个视口逻辑横坐标
+        :param y: 一个或多个视口逻辑纵坐标
+        :param width: 视口逻辑宽度
+        :param height: 视口逻辑高度
+        :returns: 0 至 1 的覆盖度标量，或与多个采样点对应的数组
+        """
         alpha = self._color[3]
         if self._mask is None or alpha == 0.0:
             return alpha
 
         left, top, mask_width, mask_height = self._mask.Bounds(width, height)
         u, v = (x - left) / mask_width, (y - top) / mask_height
+        if isinstance(u, np.ndarray) or isinstance(v, np.ndarray):
+            inside = (0.0 <= u) & (u < 1.0) & (0.0 <= v) & (v < 1.0)
+            return np.where(inside, alpha * SampleAlpha(self._mask.pixels, u, v), 0.0)
         if not (0.0 <= u < 1.0 and 0.0 <= v < 1.0):
             return 0.0
         return alpha * float(SampleAlpha(self._mask.pixels, u, v))
 
     def Initialize(self, program: int) -> None:
+        """在当前 OpenGL 上下文中查询材质所需的 uniform 位置。
+
+        :param program: 已链接的着色器程序 ID
+        """
         self._color_location = GL.glGetUniformLocation(program, "u_color")
         self._sampler_location = GL.glGetUniformLocation(program, "u_mask")
         self._rect_location = GL.glGetUniformLocation(program, "u_mask_rect")
 
     def Bind(self, width: int, height: int) -> None:
-        """绑定材质到当前程序，保留图集使用的纹理单元 0。"""
+        """绑定材质到当前程序，保留图集使用的纹理单元 0。
+
+        :param width: 视口逻辑宽度
+        :param height: 视口逻辑高度
+        """
         if self._color_location >= 0:
             GL.glUniform4f(self._color_location, *self._color)
         if self._rect_location < 0:
@@ -147,12 +179,14 @@ class Material:
                 GL.glPixelStorei(parameter, value)
 
     def Unbind(self) -> None:
+        """解除遮罩纹理绑定，并将活跃纹理单元恢复为 0。"""
         if self._texture:
             GL.glActiveTexture(GL.GL_TEXTURE1)
             GL.glBindTexture(GL.GL_TEXTURE_2D, 0)
             GL.glActiveTexture(GL.GL_TEXTURE0)
 
     def Release(self) -> None:
+        """在当前 OpenGL 上下文释放遮罩纹理，保留 CPU 遮罩数据。"""
         if self._texture:
             GL.glDeleteTextures([self._texture])
             self._texture = 0

@@ -66,9 +66,9 @@ class EmoteModel:
         """读取 PSB 文档并准备元数据、图集和时间轴。
 
         :param path: .psb 文件路径
-        :param mesh_segments: 固定细分数；None 使用按图标尺寸自适应
+        :param mesh_segments: 固定细分数，限制在 1 至 32；None 时按图标尺寸自适应
         :param max_depth: 子图层与子运动共用的递归深度上限；默认 256
-        :raises EmoteModelError: PSB 或图集数据不受支持时抛出
+        :raises EmoteModelError: 文件读取失败，PSB 或图集数据不受支持，或缺少模型元数据或默认运动
         :raises ValueError: max_depth 小于 1 时抛出
         """
         self.path = Path(path)
@@ -228,12 +228,13 @@ class EmoteModel:
         timeline_frame: float,
         parameters: dict[str, float] | None = None,
     ) -> dict[str, float]:
-        """计算时间轴帧与手工覆盖后的生效参数。
+        """在基础参数的副本上应用时间轴，计算该帧的生效参数。
 
-        :param timeline_index: 时间轴索引或 None
+        :param timeline_index: 时间轴列表索引；None 表示不应用时间轴
         :param timeline_frame: 时间轴帧
-        :param parameters: 手工参数覆盖
+        :param parameters: 应用时间轴前的基础参数；None 表示无基础参数
         :returns: 生效参数字典
+        :raises IndexError: 时间轴索引超出列表范围
         """
         result = {str(name): float(value) for name, value in (parameters or {}).items()}
         if timeline_index is not None:
@@ -256,13 +257,15 @@ class EmoteModel:
         """对指定帧的图层树求值。
 
         :param base_frame: 非时间轴运动的帧
-        :param timeline_index: 时间轴索引或 None
+        :param timeline_index: 时间轴列表索引；None 表示不应用时间轴
         :param timeline_frame: 时间轴帧
-        :param parameters: 手工参数覆盖
-        :param anchors: 可选的输出字典；传入后会填入所访问图层的 (x, y, z) 位置
+        :param parameters: 应用时间轴前的基础参数
+        :param anchors: 可选的输出字典；按标签记录有有效关键帧的图层的 (x, y, z) 位置
         :param surface_anchors: 可选的输出字典；记录子树绘制顶点的中心，空子树记录变形后的图层原点
         :param surface_anchor_labels: 仅收集这些标签的表面锚点；None 表示全部
         :returns: 按深度和优先级排序的绘制项
+        :raises IndexError: 时间轴索引超出列表范围
+        :raises EmoteModelError: 遇到无效参数索引、缺失运动、不受支持的图层配置或过深嵌套
         """
         evaluation = _Evaluation(
             self.ComputeParameters(timeline_index, timeline_frame, parameters),
@@ -294,6 +297,7 @@ class EmoteModel:
         :param labels: 需要采样的图层标签
         :param parameters: 已合成的姿态参数
         :returns: 本帧出现的图层及其锚点；未出现的图层不写入
+        :raises EmoteModelError: 求值遇到无效参数索引、缺失运动、不受支持的图层配置或过深嵌套
         """
         if not labels:
             return {}

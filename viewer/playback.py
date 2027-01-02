@@ -16,6 +16,7 @@ class MotionPanel(QWidget):
     changed = pyqtSignal()
 
     def __init__(self) -> None:
+        """初始化动作和表情选择面板及其播放设置。"""
         super().__init__()
         self._model: Model | None = None
 
@@ -73,9 +74,17 @@ class MotionPanel(QWidget):
 
     @property
     def repeat_finished(self) -> bool:
+        """读取非循环动作播放结束时的重播设置。
+
+        :returns: 已启用「重复非循环动作」时为 ``True``。
+        """
         return self._repeat.isChecked()
 
     def set_model(self, model: Model | None) -> None:
+        """绑定模型并重建动作目录，清除上一个模型的筛选条件。
+
+        :param model: 视口使用的模型运行时；为 ``None`` 时清空动作目录。
+        """
         self._model = model
         with QSignalBlocker(self.items), QSignalBlocker(self.search), QSignalBlocker(self._speed):
             self.search.clear()
@@ -122,6 +131,7 @@ class MotionPanel(QWidget):
         return item.text() if item is not None and not item.isHidden() else None
 
     def play_selected(self) -> None:
+        """播放当前选中且未被筛选隐藏的动作，无可用选项时不执行操作。"""
         if self._model is not None and (label := self._label()) is not None:
             self._model.StartMotion(label, 0)
             self.changed.emit()
@@ -151,6 +161,7 @@ class TimelineBar(QFrame):
     changed = pyqtSignal()
 
     def __init__(self) -> None:
+        """初始化显示播放时间、支持逐帧查看和进度拖动的时间轴控件。"""
         super().__init__()
         self.setObjectName("transport")
         self._model: Model | None = None
@@ -198,11 +209,16 @@ class TimelineBar(QFrame):
         self.refresh()
 
     def set_model(self, model: Model | None) -> None:
+        """切换时间轴所绑定的模型，并取消拖动结束后的待恢复播放状态。
+
+        :param model: 视口使用的模型运行时；为 ``None`` 时禁用播放控制。
+        """
         self._model = model
         self._resume = False
         self.refresh()
 
     def refresh(self) -> None:
+        """同步动作名称、时间和播放状态，不覆盖手动拖动中的进度滑杆。"""
         model = self._model
         timeline = model.timeline if model is not None else None
         label = timeline.label if timeline is not None else "未选择动作"
@@ -226,6 +242,7 @@ class TimelineBar(QFrame):
         return max(0.0, timeline.loop_end - 1e-6) if timeline.loops else timeline.duration
 
     def toggle(self) -> None:
+        """切换当前动作的播放状态；已绑定模型但没有当前动作时发出播放请求。"""
         if self._model is None:
             return
         if self._model.timeline is None:
@@ -236,6 +253,7 @@ class TimelineBar(QFrame):
         self.changed.emit()
 
     def reset_pose(self) -> None:
+        """停止所有动作并清除表情，将模型恢复到默认姿态。"""
         if self._model is not None:
             self._model.StopAllMotions()
             self._model.ResetExpressions()

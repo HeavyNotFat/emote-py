@@ -68,9 +68,9 @@ def BuildControls(
 ) -> tuple[list[BustControl], list[ChainControl]]:
     """从 PSB 规则建立胸部、头发和配件的运行状态。
 
-    :param metadata: 模型元数据
-    :param depth: 每条链实际创建的最大段数，None 使用全部段
-    :returns: 胸部弹簧和摆锤链的两组控制对象
+    :param metadata: PSB 模型元数据；``None`` 时不创建控制对象。
+    :param depth: 每条链从根部保留的最大段数；使用正整数，``None`` 表示保留全部段。
+    :returns: 依次为弹簧和摆锤链控制对象的列表，各控制对象有独立的初始状态。
     """
     source = metadata if isinstance(metadata, dict) else {}
     bust: list[BustControl] = []

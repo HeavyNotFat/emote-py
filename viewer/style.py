@@ -43,6 +43,10 @@ QStatusBar { color: #b6c3d4; background: #141922; border-top: 1px solid #303949;
 
 
 def configure_application(app: QApplication) -> None:
+    """为查看器应用统一的 Fusion 样式、深色调色板和控件样式表。
+
+    :param app: 已创建且要应用主题的 Qt 应用程序。
+    """
     app.setStyle("Fusion")
     palette = app.palette()
     for role, color in (

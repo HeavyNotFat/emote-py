@@ -26,11 +26,12 @@ def HitTest(
 
     :param x: 视口内的逻辑像素横坐标
     :param y: 视口内的逻辑像素纵坐标
-    :param vertices: 投影后的三角形顶点，每行依次为 x、y、u、v
-    :param batches: 各绘制批次的图集索引、首顶点、顶点数和不透明度
+    :param vertices: 投影后的三角形顶点，每行依次为逻辑像素 x、y 和纹理坐标 u、v。
+    :param batches: 各绘制批次的图集索引、首顶点位置、顶点数和不透明度，按绘制顺序排列。
     :param atlases: 使用自顶向下行序的 RGBA8 图集
     :param alpha: 该点的模型整体不透明度乘以遮罩采样值，范围为 0 至 1
-    :returns: 至少一个片元通过 alpha 阈值时为 True
+    :returns: 至少一个片元的合成不透明度严格大于阈值时为 ``True``；非有限坐标直接返回 ``False``。
+    :raises IndexError: 候选片元的绘制批次引用了不存在的图集。
     """
     if alpha <= ALPHA_CUTOFF or not (math.isfinite(x) and math.isfinite(y)):
         return False

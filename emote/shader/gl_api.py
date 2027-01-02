@@ -21,7 +21,11 @@ class GLBase:
     FRAGMENT_SHADER = ""
 
     def __init__(self, *, background: tuple[int, ...] | None = DEFAULT_BACKGROUND) -> None:
-        """创建空的 OpenGL 资源和视图状态。"""
+        """创建待初始化的渲染后端，不访问 OpenGL 上下文。
+
+        :param background: 0 至 255 的 RGB 或 RGBA；None 表示透明背景
+        :raises ValueError: 背景颜色分量数量或范围无效
+        """
         # GL 对象；0 表示尚未创建。
         self._background = background
         self._gl_ready = False
@@ -112,7 +116,10 @@ class GLBase:
         self._background = values
 
     def Initialize(self) -> None:
-        """在当前 OpenGL 3.3 Core 上下文中创建着色器程序、VAO、VBO 和纹理。"""
+        """在当前 OpenGL 3.3 Core 上下文中创建渲染资源；可重复调用。
+
+        :raises RuntimeError: 着色器编译或程序链接失败
+        """
         if self._gl_ready:
             return
 
@@ -175,7 +182,10 @@ class GLBase:
         pass
 
     def Draw(self) -> None:
-        """向当前 OpenGL 帧缓冲绘制一帧。"""
+        """清除并向当前 OpenGL 帧缓冲绘制一帧，不推进时间轴。
+
+        :raises RuntimeError: 首次绘制初始化时，着色器编译或程序链接失败
+        """
         if not self._gl_ready:
             self.Initialize()
 

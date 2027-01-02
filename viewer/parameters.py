@@ -42,6 +42,10 @@ class _ParameterSpec:
     bounds: tuple[float, float] | None = None
 
     def include(self, value: object) -> None:
+        """用有效的数值扩展参数的已知范围。
+
+        :param value: 候选端点，只接受有限的数值或数值字符串，不接受布尔值。
+        """
         if (number := _number(value)) is None:
             return
         low, high = self.bounds if self.bounds is not None else (number, number)
@@ -49,6 +53,10 @@ class _ParameterSpec:
 
     @property
     def has_slider(self) -> bool:
+        """判断已知参数范围是否能映射到滑杆。
+
+        :returns: 存在两个不同的范围端点时为 ``True``。
+        """
         return self.bounds is not None and self.bounds[0] < self.bounds[1]
 
 
@@ -132,23 +140,52 @@ class _ParameterTable(QAbstractTableModel):
     HEADERS = ("参数 ID", "当前值", "范围 / 来源")
 
     def __init__(self, parent: QWidget) -> None:
+        """初始化提供参数目录和姿态读数的只读 Qt 表格模型。
+
+        :param parent: 管理表格模型生命周期的 Qt 控件。
+        """
         super().__init__(parent)
         self.rows: list[_ParameterSpec] = []
         self._pose: dict[str, float] = {}
         self._value_font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        """报告当前参数表中的行数。
+
+        :param parent: Qt 查询的父索引，无效索引代表根层级。
+        :returns: 根层级的参数行数；有效父索引下没有子行，返回 0。
+        """
         return 0 if parent.isValid() else len(self.rows)
 
     def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        """报告参数表的固定列数。
+
+        :param parent: Qt 查询的父索引，无效索引代表根层级。
+        :returns: 根层级为 3；有效父索引下没有子列，返回 0。
+        """
         return 0 if parent.isValid() else len(self.HEADERS)
 
     def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.DisplayRole) -> str | None:
+        """提供 Qt 参数表的横向列标题。
+
+        :param section: 从 0 开始的列索引。
+        :param orientation: Qt 请求的表头方向。
+        :param role: Qt 请求的数据角色，只有显示角色提供标题。
+        :returns: 横向显示角色的列标题；其他方向或角色返回 ``None``。
+        :raises IndexError: 查询横向列标题时，列索引无法索引表头。
+        """
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
             return self.HEADERS[section]
         return None
 
     def data(self, index: QModelIndex, role: int = Qt.DisplayRole):
+        """为参数表单元格提供显示文本、辅助信息或参数标识。
+
+        :param index: 指定行和列的 Qt 模型索引。
+        :param role: Qt 请求的数据角色，如显示文本、提示或用户数据。
+        :returns: 与角色相应的文本、字体或对齐值；无对应数据时为 ``None``。
+        :raises IndexError: 索引有效但其行号无法索引当前参数行时。
+        """
         if not index.isValid():
             return None
         spec = self.rows[index.row()]
@@ -183,11 +220,19 @@ class _ParameterTable(QAbstractTableModel):
         return None
 
     def set_rows(self, rows: list[_ParameterSpec]) -> None:
+        """替换可见参数行，并通知 Qt 视图重置模型索引。
+
+        :param rows: 按显示顺序排列的参数定义列表。
+        """
         self.beginResetModel()
         self.rows = rows
         self.endResetModel()
 
     def set_pose(self, pose: dict[str, float] | None) -> None:
+        """记录最新姿态，并在读数变化时通知视图更新当前值列。
+
+        :param pose: 参数 ID 到已求值数值的映射；为 ``None`` 时清空读数。
+        """
         pose = pose or {}
         if pose == self._pose:
             return
@@ -197,6 +242,11 @@ class _ParameterTable(QAbstractTableModel):
                                   [Qt.DisplayRole, Qt.ToolTipRole])
 
     def current(self, label: str) -> float | None:
+        """查询最近一次同步的姿态参数读数。
+
+        :param label: 要查询的参数 ID。
+        :returns: 有限的参数数值；缺少有效读数时为 ``None``。
+        """
         return _number(self._pose.get(label))
 
 
@@ -205,6 +255,10 @@ class ParameterPanel(QWidget):
     parameter_changed = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
+        """初始化参数目录、实时读数和手工调节面板。
+
+        :param parent: 可选的 Qt 父控件。
+        """
         super().__init__(parent)
         self.setObjectName("parameterPanel")
         self._model: Model | None = None
@@ -327,7 +381,9 @@ class ParameterPanel(QWidget):
     def set_model(self, model: Model | None) -> None:
         """绑定运行时并重建参数目录；同一运行时重新加载也清理面板状态。
 
-        :param model: 视口使用的模型运行时；None 表示关闭模型
+        清除面板的筛选条件、手工编辑记录和已保存的快照。
+
+        :param model: 视口使用的模型运行时；为 ``None`` 时清空目录。
         """
         self._model = model
         self._asset = model.model if model is not None else None
@@ -346,7 +402,7 @@ class ParameterPanel(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        """显示视口最近一次求值的姿态，不在此处重建几何或重扫目录。"""
+        """显示最近一次求值的姿态，不重建几何；仅在运行时更换资源后重建参数目录。"""
         model = self._model
         if model is not None and model.model is not self._asset:
             self.set_model(model)

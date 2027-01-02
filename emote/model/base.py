@@ -28,6 +28,18 @@ class ModelBase(GLBase):
         physics_depth: int | None = None,
         blink: bool = False,
     ) -> None:
+        """创建各模型扩展共用的初始状态，不创建 GPU 资源。
+
+        :param background: 0 至 255 的 RGB 或 RGBA；None 表示透明背景
+        :param mesh_segments: 网格细分数；None 按图标尺寸自适应
+        :param max_depth: 图层和子运动允许的最大递归深度，至少为 1
+        :param mouse_follow: 指针跟随初始开关
+        :param physics: 物理模拟初始开关
+        :param physics_precision: 物理锚点采样与输出频率，15 至 60 Hz
+        :param physics_depth: 每条物理链的模拟段数上限；None 使用完整链条
+        :param blink: 自动眨眼初始开关
+        :raises ValueError: 背景、递归深度或物理配置无效
+        """
         super().__init__(background=background)
         self._mesh_segments = None if mesh_segments is None else int(mesh_segments)
         self._max_depth = int(max_depth)

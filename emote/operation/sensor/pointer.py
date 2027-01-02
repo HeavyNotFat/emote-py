@@ -59,18 +59,26 @@ class MouseFollowSystem:
 
     @property
     def enabled(self) -> bool:
-        """返回指针跟随系统是否启用。"""
+        """读取指针跟随开关，不检查是否已有指针位置或模型规则。
+
+        :returns: 已启用指针跟随时为 ``True``。
+        """
         return self._enabled
 
     @property
     def targets(self) -> dict[str, float]:
-        """返回最近一次计算出的目标参数值。"""
+        """读取尚未经过时间平滑的指针跟随目标。
+
+        :returns: 模型参数名到目标值的内部映射，应按只读处理。
+        """
         return self._targets
 
     def Reset(self, metadata: dict[str, Any] | None = None) -> None:
-        """读取模型的视线、头部和身体参数范围并清空指针状态。
+        """重新绑定模型参数并清空指针状态，保留开关和视口设置。
 
-        :param metadata: PSB 的 metadata 字典；None 表示清空规则
+        :param metadata: 从 PSB 元数据的 ``variableList`` 读取参数范围；``None`` 表示清空规则。
+        :raises TypeError: 非空的变量或关键帧列表不可迭代，或帧值的类型不支持转换。
+        :raises ValueError: 受控参数的关键帧数值字符串无法解析。
         """
         ranges: dict[str, list[float]] = {}
         source = (metadata or {}).get("variableList") or []
@@ -116,10 +124,10 @@ class MouseFollowSystem:
         return True
 
     def SetPointer(self, x: float, y: float) -> None:
-        """设置视口内的指针位置；目标值会在 Update() 中平滑接近。
+        """设置指针位置并更新目标；各轴相对于视线原点的归一化偏移限制在 -1 到 1。
 
-        :param x: 视口逻辑像素的 x 坐标
-        :param y: 视口逻辑像素的 y 坐标
+        :param x: 指针在视口中的横坐标（逻辑像素）。
+        :param y: 指针在视口中的纵坐标（逻辑像素）。
         """
         pointer = (float(x), float(y))
         if pointer != self._pointer:
@@ -131,10 +139,10 @@ class MouseFollowSystem:
     ) -> None:
         """设置视口尺寸和视线原点。
 
-        :param width: 视口逻辑宽度
-        :param height: 视口逻辑高度
-        :param origin_x: 视线中心的视口 x 坐标
-        :param origin_y: 视线中心的视口 y 坐标
+        :param width: 视口宽度（逻辑像素），归一化时至少按 2 计。
+        :param height: 视口高度（逻辑像素），归一化时至少按 2 计。
+        :param origin_x: 视线中心的视口横坐标（逻辑像素）。
+        :param origin_y: 视线中心的视口纵坐标（逻辑像素）。
         """
         half_extents = (max(float(width) / 2.0, 1.0), max(float(height) / 2.0, 1.0))
         origin = (float(origin_x), float(origin_y))
@@ -147,8 +155,8 @@ class MouseFollowSystem:
     def Update(self, seconds: float) -> bool:
         """按经过时间把当前参数平滑到目标值。
 
-        :param seconds: 经过的秒数
-        :returns: 当前参数是否仍在变化
+        :param seconds: 经过的有限秒数；非正时不推进。
+        :returns: 至少有一个参数是首次计算，或其值变化超过容差时为 ``True``。
         """
         if not self._enabled or self._pointer is None:
             return False

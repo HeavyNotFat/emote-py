@@ -82,6 +82,7 @@ model.LoadModelJson("examples/chara.psb")
 model.Resize(640, 720)
 model.SetScale(1.2)
 model.Rotate(15)
+width, height = model.GetModelSize()
 
 # 在宿主的绘制回调中运行，此时 OpenGL 上下文必须为当前上下文。
 model.Update()
@@ -133,7 +134,7 @@ python examples/pyqt5_canvas_recording.py
 [开发文档](DEV.md)列出了示例和测试所需的依赖。测试默认使用 `examples/chara.psb`，可设置 `EMOTE_MODELS_DIR` 或 `EMOTE_TEST_MODEL` 覆盖模型位置。
 
 ```powershell
-python -m unittest tests.asset_test tests.effects_test tests.view_test
+python -m unittest tests.asset_test tests.bounds_test tests.effects_test tests.view_test
 python -m unittest tests.compression_test tests.hit_test tests.lip_sync_test tests.material_test
 python -m unittest tests.examples_test tests.transparent_test
 python -m unittest tests.pyqt5_test -v
@@ -173,9 +174,9 @@ python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 | 方法 | 说明 |
 | - | - |
 | `Update(deltaSecs=-1.0)` | 推进时间轴与已启用的效果。 |
-| `UpdateMotion(deltaSecs)`、`UpdateDrag(deltaSecs)`、`UpdateBreath(deltaSecs)`、`UpdateBlink(deltaSecs)`、`UpdateExpression(deltaSecs)`、`UpdatePhysics(deltaSecs)`、`UpdatePose(deltaSecs)` | 推进对应子系统。 |
+| `UpdateMotion(deltaSecs)`、`UpdateDrag(deltaSecs)`、`UpdateBreath(deltaSecs)`、`UpdateBlink(deltaSecs)`、`UpdateExpression(deltaSecs)`、`UpdatePhysics(deltaSecs)`、`UpdatePose(deltaSecs)` | 同一帧更新流程的兼容入口，每帧只需调用一次；`UpdateMotion()` 另返回本次更新是否改变了姿态。 |
 | `StartMotion(group, no=0, priority=3, onStart=None, onFinish=None)` | 按标签、标签前缀或回退索引播放时间轴。 |
-| `StartRandomMotion(group=None, priority=3, onStart=None, onFinish=None)` | 随机播放一个时间轴。 |
+| `StartRandomMotion(group=None, onStart=None, onFinish=None)` | 随机播放一个时间轴。 |
 | `IsMotionFinished()`、`StopAllMotions()` | 查询或停止动作。 |
 | `GetMotionGroupCount()`、`GetMotionCount(group)`、`GetMotionSound(group, no)`、`GetMotions()`、`GetMotionGroups()` | 动作查询。 |
 | `SetExpression(expressionID, fadeoutMs=-1.0)`、`SetRandomExpression(fadeoutMs=-1.0)` | 将时间轴作为表情播放。 |
@@ -207,10 +208,13 @@ python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 | `HitTest(x, y)`、`HitPart(x, y, topOnly=False)`、`HitDrawable(x, y, topOnly=False)`、`IsAreaHit(area, x, y)`、`IsPartHit(index, x, y)`、`IsDrawableHit(index, x, y)`、`Touch(x, y, onStart=None, onFinish=None)` | 视口局部命中测试。 |
 | `IsInModelArea(x, y)` 与 `SetViewportOrigin(x, y)` | 全局坐标命中测试。 |
 | `SetOffset(dx, dy)`、`SetOffsetX(x)`、`SetOffsetY(y)`、`SetScale(scale)`、`SetScaleX(scale)`、`SetScaleY(scale)`、`Rotate(degrees)`、`GetMvp()`、`GetCanvasSize()`、`GetCanvasSizePixel()`、`GetPixelsPerUnit()` | 视图控制。 |
+| `GetModelSize(*, clip_to_viewport=False)`、`GetModelBounds(*, clip_to_viewport=False)` | 返回当前模型的紧贴 `(宽, 高)` 或 `(左, 上, 右, 下)`，右下边界不含，单位为逻辑像素。无可见像素时分别返回 `(0, 0)` 和 `None`。 |
 | `FitView()`、`PanBy(dx, dy)`、`ZoomBy(factor)` | 相对视图控制。 |
-| `SetPhysics(enabled=True)`、`SetMouseFollow(enabled=True)`、`Drag(x, y)`、`SetAutoBreathEnable(enable)`、`SetAutoBlinkEnable(enable)`、`SetAutoBlink(on)`、`SetAutoBreath(on)`、`SetAutoEyeBlinkEnable(enable)` | 效果控制。 |
+| `SetPhysics(enabled=True)`、`SetMouseFollow(enabled=True)`、`Drag(x, y)`、`SetAutoBreathEnable(enable)`、`SetAutoBlinkEnable(enable)` | 效果控制。 |
 | `SetColor(color=None)`、`SetMask(image=None, *, rect=None)` | 运行时乘色与视口 Alpha 遮罩。 |
 | `LipSyncAsync(path, *, parameter=None, closed=None, opened=None, clock=None)`、`StopLipSync()` | 异步 WAV 驱动口型。 |
+
+宽高测量不需要 OpenGL 上下文。它按当前姿态和视图变换，在逻辑像素中心采样基础级纹理的 Alpha，并考虑部件不透明度、整体乘色的 Alpha 和遮罩，不计背景或透明留白。默认包含画布外的部分；传入 `clip_to_viewport=True` 只测量画布内的部分。
 
 自动呼吸默认关闭。用 `model.SetAutoBreathEnable(True)` 开启、`model.SetAutoBreathEnable(False)` 关闭，通过 `model.auto_breath_enabled` 读取当前状态。优先使用模型的专用呼吸参数，也可用 `body_UD` 做小幅起伏；两种参数都没有时，开启呼吸不会改变姿态。
 

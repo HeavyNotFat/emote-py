@@ -24,12 +24,23 @@ _PCM_DTYPES = {1: "u1", 2: "<i2", 4: "<i4"}
 
 @dataclass(frozen=True)
 class Envelope:
+    """用音频短窗表示口型开合幅度。
+
+    :param duration: 音频总时长（秒），包含最后可能不足一窗的部分。
+    :param window: 完整短窗的长度（秒），应为正数。
+    :param levels: 非空的一维幅度数组，按时间排列，数值范围为 0 到 1。
+    """
+
     duration: float
     window: float
     levels: np.ndarray
 
     def Sample(self, seconds: float) -> float:
-        """在短窗的实际中心之间插值。"""
+        """在短窗的实际中心之间插值，包括末尾不足一窗的情况。
+
+        :param seconds: 相对于音频起点的有限秒数。
+        :returns: 归一化的张嘴幅度；超出首尾窗中心时保持最近一窗的幅度。
+        """
         cursor = max(0.0, seconds / self.window - 0.5)
         last = self.levels.size - 1
         index = min(int(cursor), last)
@@ -44,6 +55,14 @@ class Envelope:
 
 
 def PcmSamples(raw: bytes, width: int) -> np.ndarray:
+    """解码整数 PCM，保留输入中交错的声道顺序。
+
+    :param raw: 完整的 PCM 样本字节；8 位样本无符号，其余为有符号小端整数。
+    :param width: 每个样本的字节数，支持 1、2、3 或 4。
+    :returns: 以全幅为基准归一化的一维 ``float32`` 样本数组，范围为 -1 到 1。
+    :raises KeyError: 样本宽度不受支持。
+    :raises ValueError: 输入字节数不是样本宽度的整数倍。
+    """
     if width == 3:
         triples = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
         unsigned = triples[:, 0] | (triples[:, 1] << 8) | (triples[:, 2] << 16)
@@ -58,11 +77,12 @@ def PcmSamples(raw: bytes, width: int) -> np.ndarray:
 
 
 def AnalyzeWav(path: str | Path) -> Envelope:
-    """按 30 Hz 短窗分析 WAV，并用双 EMA 自适应包络驱动张嘴幅度。
+    """用约 1/30 秒的短窗分析 WAV，并用双 EMA 自适应包络驱动张嘴幅度。
 
-    :param path: 本地整数 PCM WAV 路径
-    :returns: WAV 时长、窗长和窗中心的 0..1 张嘴幅度
-    :raises ValueError: WAV 不受支持、为空或采样数据被截断
+    :param path: 本地未压缩的 8、16、24 或 32 位整数 PCM WAV 路径。
+    :returns: 含 WAV 时长、窗长（均为秒）和各窗 0 到 1 张嘴幅度的包络。
+    :raises OSError: 文件无法打开或读取。
+    :raises ValueError: WAV 不受支持、没有样本或采样数据被截断。
     """
     try:
         with wave.open(str(Path(path).expanduser()), "rb") as source:
@@ -115,6 +135,16 @@ def AnalyzeWav(path: str | Path) -> Envelope:
 def MouthControl(
     metadata: dict[str, Any], parameter: str | None, closed: float | None, opened: float | None
 ) -> tuple[str, float, float]:
+    """解析用于口型同步的模型参数及开闭端点。
+
+    :param metadata: 用于查找嘴部控制和参数范围的模型元数据；显式提供标签及两个不同端点时不查找。
+    :param parameter: 指定的参数标签；``None`` 时优先匹配模型的嘴部控制配置。
+    :param closed: 闭嘴时的参数值；``None`` 时取元数据中的下界。
+    :param opened: 张嘴时的参数值；``None`` 时取元数据中的上界。
+    :returns: 依次为参数标签、闭嘴值和张嘴值的元组。
+    :raises TypeError: 显式端点的类型不支持转换为浮点数。
+    :raises ValueError: 标签无效、显式端点不是有限数值，或无法确定可用参数和不同的端点。
+    """
     if parameter is not None and (not isinstance(parameter, str) or not parameter.strip()):
         raise ValueError("lip sync parameter must be a nonempty label")
     closed = None if closed is None else float(closed)
@@ -201,6 +231,17 @@ def _mouth_labels(metadata: dict[str, Any], ranges: dict[str, tuple[float, float
 
 @dataclass
 class Playback:
+    """绑定 WAV 包络与模型参数的一次口型同步状态。
+
+    :param envelope: 当前音频的张嘴幅度包络。
+    :param parameter: 接收口型覆盖的模型参数标签。
+    :param closed: 完全闭嘴对应的模型参数值。
+    :param opened: 完全张嘴对应的模型参数值。
+    :param clock: 返回距音频开头秒数的播放器回调；``None`` 时累加帧时差。
+    :param amount: 最近采样的张嘴幅度，范围为 0 到 1。
+    :param position: 最近的播放位置（秒），从音频开头算起。
+    """
+
     envelope: Envelope
     parameter: str
     closed: float
@@ -211,15 +252,23 @@ class Playback:
 
 
 class LipSync:
+    """跟踪宿主的 WAV 播放进度并提供模型口型覆盖，不负责播放音频。"""
+
     def __init__(self) -> None:
+        """创建没有活动口型覆盖的同步器。"""
         self._generation = 0
         self._playback: Playback | None = None
 
     @property
     def active(self) -> bool:
+        """读取当前是否已有生效的口型同步，不计仍在分析的请求。
+
+        :returns: 有活动口型覆盖时为 ``True``。
+        """
         return self._playback is not None
 
     def Reset(self) -> None:
+        """取消当前口型覆盖，并令仍在准备的请求失效。"""
         self._generation += 1
         self._playback = None
 
@@ -233,15 +282,18 @@ class LipSync:
         opened: float | None = None,
         clock: Callable[[], float] | None = None,
     ) -> float:
-        """在工作线程准备 WAV 包络，只提交仍然有效的请求。
+        """在工作线程准备 WAV 包络，只用仍然有效的结果替换当前口型覆盖。
 
-        :param path: 宿主播放的本地 PCM WAV 路径
-        :param metadata: 当前模型的元数据
-        :param parameter: 可选的模型嘴部参数名
-        :param closed: 闭嘴值；省略时使用关键帧最小值
-        :param opened: 张嘴值；省略时使用关键帧最大值
-        :param clock: 播放器位置回调，返回距 WAV 开头的秒数
-        :returns: 当前 WAV 时长；请求已被取代时为 0
+        :param path: 宿主播放的本地整数 PCM WAV 路径。
+        :param metadata: 当前模型的元数据，用于补全参数标签和端点。
+        :param parameter: 要覆盖的嘴部参数标签；省略时从元数据选择。
+        :param closed: 闭嘴值；省略时使用元数据中的参数下界。
+        :param opened: 张嘴值；省略时使用元数据中的参数上界。
+        :param clock: 返回距 WAV 开头秒数的播放器回调；省略时累加更新时差。
+        :returns: 成功启动时返回 WAV 时长（秒）；请求在准备期间失效时为 0。
+        :raises TypeError: 指定的时钟不可调用，或端点的类型不支持转换为浮点数。
+        :raises ValueError: 缺少可用的口型参数或端点，或当前请求的 WAV 无效。
+        :raises OSError: 当前请求的 WAV 文件无法打开或读取。
         """
         if clock is not None and not callable(clock):
             raise TypeError("lip sync clock must be callable")
@@ -262,8 +314,9 @@ class LipSync:
     def Update(self, seconds: float) -> bool:
         """按帧时差或播放器位置推进，不跟随模型动画播放速度。
 
-        :param seconds: 真实经过的秒数；配置播放器时忽略
-        :returns: 覆盖改变或结束时为 True
+        :param seconds: 真实经过的秒数；非正时不推进，配置了播放器回调时忽略。
+        :returns: 张嘴幅度改变或播放位置到达音频结尾时为 ``True``。
+        :raises ValueError: 活动口型同步所用的时差或播放器位置不是有限数值。
         """
         playback = self._playback
         if playback is None:
@@ -293,6 +346,10 @@ class LipSync:
         return changed
 
     def Apply(self, parameters: dict[str, float]) -> None:
+        """按当前张嘴幅度在开闭端点之间插值；没有活动口型时不覆盖。
+
+        :param parameters: 当前模型姿态参数；就地覆盖绑定的嘴部参数。
+        """
         playback = self._playback
         if playback is not None:
             parameters[playback.parameter] = (

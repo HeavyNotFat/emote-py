@@ -35,14 +35,27 @@ class Atlas:
 
 
 def Number(value: Any, default: float = 0.0) -> float:
-    """把 PSB 数值字段读取为浮点数。"""
+    """把 PSB 数值字段读取为浮点数，不解析字符串。
+
+    :param value: 待读取的字段值
+    :param default: 字段不是整数或浮点数时使用的默认值
+    :returns: 转换后的浮点数或默认值
+    :raises OverflowError: 整数超出浮点数的表示范围
+    """
     if isinstance(value, (int, float)):
         return float(value)
     return default
 
 
 def Whole(value: Any, default: int = 0) -> int:
-    """把 PSB 数值字段读取为整数。"""
+    """把 PSB 数值字段读取为整数，浮点数向零截断。
+
+    :param value: 待读取的字段值
+    :param default: 字段不是整数或浮点数时使用的默认值
+    :returns: 转换后的整数或默认值
+    :raises ValueError: 字段值为 NaN
+    :raises OverflowError: 字段值为无穷大
+    """
     if isinstance(value, (int, float)):
         return int(value)
     return default
@@ -55,6 +68,7 @@ class AtlasCollection:
         """创建空集合并加载图集数据源。
 
         :param document: 已解析的 PSB 文档
+        :raises AtlasError: 没有可用的 RGBA8 图集，或图集的格式、像素资源无效
         """
         self.atlases: list[Atlas] = []
         self._source_to_atlas: dict[str, int] = {}
