@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 
+from ..asset.sampling import ALPHA_CUTOFF
 from ..operation.sensor.bounds import VisibleBounds
 from .base import ModelBase
 
@@ -121,21 +122,47 @@ class ViewMixin(ModelBase):
         """按当前姿态和视图，在 CPU 上测量模型的可见像素边界。
 
         使用基础级纹理的 Alpha，不读取帧缓冲或测量背景。开启遮罩时，遮罩参与测量。
+        同一几何和材质状态复用结果；直接修改资源图集后，可调用 RebuildGeometry 刷新测量。
 
         :param clip_to_viewport: 是否排除画布外的像素
         :returns: 视口逻辑像素中的 (左, 上, 右, 下)，右下不含；无可见像素时为 None
         """
         if self._model is None:
             return None
+        alpha, mask = self._material._alpha_state
+        if alpha <= ALPHA_CUTOFF:
+            return None
         if self._pose_dirty:
             self.RebuildGeometry()
 
+        stamp = (self._geometry_version, alpha, mask)
+        if stamp != self._bounds_stamp:
+            self._bounds_stamp = stamp
+            self._bounds_cache.clear()
+        if clip_to_viewport in self._bounds_cache:
+            return self._bounds_cache[clip_to_viewport]
+
         width, height = self._width, self._height
-        return VisibleBounds(
+        clip = (0, 0, width, height) if clip_to_viewport else None
+        if mask is not None:
+            rect = mask._visible_rect(width, height)
+            if rect is None:
+                self._bounds_cache[clip_to_viewport] = None
+                return None
+            if all(map(math.isfinite, rect)):
+                # 遮罩候选区向外取整，边缘像素仍由 AlphaAt 判定。
+                x0, y0 = (math.floor(value - 0.5) for value in rect[:2])
+                x1, y1 = (math.ceil(value - 0.5) + 1 for value in rect[2:])
+                if clip is not None:
+                    x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, width), min(y1, height)
+                clip = (x0, y0, x1, y1)
+        result = VisibleBounds(
             self._vertex_data, self._batches, self._model.atlases,
-            sample_opacity=lambda x, y: self._material.AlphaAt(x, y, width, height),
-            clip=(0, 0, width, height) if clip_to_viewport else None,
+            sample_opacity=alpha if mask is None else lambda x, y: self._material.AlphaAt(x, y, width, height),
+            clip=clip,
         )
+        self._bounds_cache[clip_to_viewport] = result
+        return result
 
     def GetModelSize(self, *, clip_to_viewport: bool = False) -> tuple[int, int]:
         """返回当前模型的紧贴宽高，不计背景或透明留白。
@@ -148,6 +175,26 @@ class ViewMixin(ModelBase):
             return 0, 0
         left, top, right, bottom = bounds
         return right - left, bottom - top
+
+    def GetModelFixedBounds(self) -> tuple[int, int, int, int] | None:
+        """返回模型空间中的固定渲染包络，不受当前姿态、视图或遮罩影响。
+
+        首次查询合并 PSB 的角色标记、默认姿态、代表性时间轴样本和单参数姿态的网格边界；之后只读缓存。
+        这是对模型自带姿态范围的估计，不保证覆盖每个子帧或运行时效果的任意组合。
+
+        :returns: 向外取整的 (左, 上, 右, 下)，单位为模型原始像素；无边界时为 None
+        :raises EmoteModelError: 样本包含不受支持或无效的模型数据
+        """
+        return None if self._model is None else self._model._fixed_render_bounds
+
+    def GetModelFixedSize(self) -> tuple[int, int]:
+        """返回固定渲染包络的尺寸，不需要 OpenGL 上下文。
+
+        :returns: 模型原始像素中的 (宽, 高)；无边界时为 (0, 0)
+        :raises EmoteModelError: 样本包含不受支持或无效的模型数据
+        """
+        bounds = self.GetModelFixedBounds()
+        return (0, 0) if bounds is None else (bounds[2] - bounds[0], bounds[3] - bounds[1])
 
     @staticmethod
     def GetPixelsPerUnit() -> int:

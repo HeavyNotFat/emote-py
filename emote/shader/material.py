@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 from OpenGL import GL
 
-from ..asset.sampling import SampleAlpha
+from ..asset.sampling import SampleAlpha, _nonzero_bounds
 
 _RECT = tuple[float, float, float, float]
 _WHITE = (1.0, 1.0, 1.0, 1.0)
@@ -18,6 +19,21 @@ class AlphaMask:
 
     pixels: np.ndarray
     rect: _RECT | None
+
+    @cached_property
+    def _support(self) -> tuple[int, int, int, int] | None:
+        return _nonzero_bounds(self.pixels)
+
+    def _visible_rect(self, width: int, height: int) -> _RECT | None:
+        if self._support is None:
+            return None
+        left, top, right, bottom = self._support
+        rows, cols = self.pixels.shape
+        x, y, w, h = self.Bounds(width, height)
+        return (
+            x + w * (max(0, left - 0.5) / cols), y + h * (max(0, top - 0.5) / rows),
+            x + w * (min(cols, right + 0.5) / cols), y + h * (min(rows, bottom + 0.5) / rows),
+        )
 
     def Bounds(self, width: int, height: int) -> _RECT:
         """解析遮罩在视口中的矩形。
@@ -39,6 +55,10 @@ class Material:
         self._uploaded_mask: AlphaMask | None = None
         self._texture = 0
         self._color_location = self._sampler_location = self._rect_location = -1
+
+    @property
+    def _alpha_state(self) -> tuple[float, AlphaMask | None]:
+        return self._color[3], self._mask
 
     def SetColor(self, color: tuple[float, ...] | None) -> None:
         """保存模型图层使用的乘色。

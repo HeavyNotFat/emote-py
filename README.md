@@ -210,12 +210,15 @@ No parameter-name translation is performed.
 | `IsInModelArea(x, y)` with `SetViewportOrigin(x, y)` | Global-coordinate hit testing. |
 | `SetOffset(dx, dy)`, `SetOffsetX(x)`, `SetOffsetY(y)`, `SetScale(scale)`, `SetScaleX(scale)`, `SetScaleY(scale)`, `Rotate(degrees)`, `GetMvp()`, `GetCanvasSize()`, `GetCanvasSizePixel()`, `GetPixelsPerUnit()` | View controls. |
 | `GetModelSize(*, clip_to_viewport=False)`, `GetModelBounds(*, clip_to_viewport=False)` | Return the tight `(width, height)` or `(left, top, right, bottom)` in logical pixels, with exclusive right and bottom edges. With no visible pixels, return `(0, 0)` or `None`, respectively. |
+| `GetModelFixedSize()`, `GetModelFixedBounds()` | Return the model's fixed `(width, height)` or `(left, top, right, bottom)` in native model pixels. With no bounds, return `(0, 0)` or `None`, respectively. |
 | `FitView()`, `PanBy(dx, dy)`, `ZoomBy(factor)` | Relative view controls. |
 | `SetPhysics(enabled=True)`, `SetMouseFollow(enabled=True)`, `Drag(x, y)`, `SetAutoBreathEnable(enable)`, `SetAutoBlinkEnable(enable)` | Effect controls. |
 | `SetColor(color=None)`, `SetMask(image=None, *, rect=None)` | Runtime tint and viewport alpha mask. |
 | `LipSyncAsync(path, *, parameter=None, closed=None, opened=None, clock=None)`, `StopLipSync()` | Asynchronous WAV-driven mouth control. |
 
-The measurement needs no OpenGL context. It uses the current pose and view transform, sampling base-level texture alpha at logical pixel centers. Part opacity, tint alpha, and masks affect the result; the background and transparent padding do not. Pass `clip_to_viewport=True` to exclude pixels outside the viewport.
+Neither measurement needs an OpenGL context. Dynamic bounds follow the current pose and view transform, sampling base-level texture alpha at logical pixel centers. Part opacity, tint alpha, and masks affect the result; the background and transparent padding do not. The same pose and material reuse the measurement. Pass `clip_to_viewport=True` to exclude pixels outside the viewport.
+
+Use fixed bounds to reserve layout space. The first call combines the PSB's character marker with the mesh bounds of the default pose, sampled timeline poses, and individual parameter samples. It can include transparent texture padding. Subsequent calls use the cached value, regardless of animation, view transforms, viewport size, or masks. This is an estimate of the authored model range, not a mathematical guarantee for all subframes or combinations of runtime effects. Query it once before entering a render loop.
 
 Automatic breathing is off by default. Use `model.SetAutoBreathEnable(True)` to turn it on, `model.SetAutoBreathEnable(False)` to turn it off, and `model.auto_breath_enabled` to read the setting. It prefers a dedicated breathing parameter and can fall back to small `body_UD` movements. If the model has neither, enabling it does not change the pose.
 

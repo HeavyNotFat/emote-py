@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from collections.abc import Set
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from .atlas import Atlas, AtlasCollection, AtlasError, Icon
+from .extent import _sample_fixed_bounds
 from .geometry import IDENTITY_PATCH, ApplyTransform, BezierGrid, BlankBounds, Bounds
 from .geometry import CombineParentMeshes, DeformPoints, Deformer, GridTopology
 from .geometry import LayerChannels, LayerMesh, MeshPatch, Transform
@@ -173,18 +176,22 @@ class EmoteModel:
 
         self.chara_bounds = self._read_chara_bounds()
 
-    def _read_chara_bounds(self) -> tuple[float, float, float, float] | None:
-        """从角色配置或屏幕尺寸读取角色边界。"""
-        # 优先使用角色配置中的标记，否则回退到屏幕矩形。
+    def _read_chara_marker(self) -> tuple[float, float, float, float] | None:
         profile = self.metadata.get("charaProfile")
         if isinstance(profile, dict):
             marker = profile.get("pixelMarker")
             if isinstance(marker, dict):
                 left, top = Number(marker.get("boundsLeft"), 0.0), Number(marker.get("boundsTop"), 0.0)
                 right, bottom = Number(marker.get("boundsRight"), 0.0), Number(marker.get("boundsBottom"), 0.0)
-                if right > left and bottom > top:
+                if right > left and bottom > top and all(map(math.isfinite, (left, top, right, bottom))):
                     return left, top, right, bottom
+        return None
 
+    def _read_chara_bounds(self) -> tuple[float, float, float, float] | None:
+        """读取用于视口适配的角色边界，允许回退到作者画布。"""
+        marker = self._read_chara_marker()
+        if marker is not None:
+            return marker
         screen = self._root.get("screenSize")
         if isinstance(screen, dict):
             width, height = Number(screen.get("width"), 0.0), Number(screen.get("height"), 0.0)
@@ -192,6 +199,10 @@ class EmoteModel:
                 return -width / 2.0, -height / 2.0, width / 2.0, height / 2.0
 
         return None
+
+    @cached_property
+    def _fixed_render_bounds(self) -> tuple[int, int, int, int] | None:
+        return _sample_fixed_bounds(self, self._read_chara_marker())
 
     def _find_motion(self, chara: str, name: str) -> dict[str, Any] | None:
         """按角色名和运动名查找运动字典。"""

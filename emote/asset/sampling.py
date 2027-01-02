@@ -5,6 +5,14 @@ import numpy as np
 ALPHA_CUTOFF = 0.001
 
 
+def _nonzero_bounds(alpha: np.ndarray) -> tuple[int, int, int, int] | None:
+    cols = np.flatnonzero(alpha.any(axis=0))
+    if not cols.size:
+        return None
+    rows = np.flatnonzero(alpha.any(axis=1))
+    return int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1
+
+
 def SampleAlpha(
     alpha: np.ndarray, u: float | np.ndarray, v: float | np.ndarray
 ) -> float | np.ndarray:

@@ -7,6 +7,7 @@ from ..operation import BlinkSystem, BreathSystem, MouseFollowSystem, PhysicsSys
 from ..operation.lip_sync import LipSync
 from ..operation.physics import MAX_PHYSICS_PRECISION
 from ..shader.gl_api import DEFAULT_BACKGROUND, GLBase
+from ..shader.material import AlphaMask
 from ..shader.shaders import FRAGMENT_SHADER, VERTEX_SHADER
 
 
@@ -66,6 +67,8 @@ class ModelBase(GLBase):
         self._pan = [0.0, 0.0]
         self._viewport_origin = (0.0, 0.0)
         self._fit_bounds: tuple[float, float, float, float] | None = None
+        self._bounds_stamp: tuple[int, float, AlphaMask | None] | None = None
+        self._bounds_cache: dict[bool, tuple[int, int, int, int] | None] = {}
         self._last_evaluation = 0.0
         self._last_pose_parameters: dict[str, float] | None = None
         self._physics = PhysicsSystem(precision=physics_precision, depth=physics_depth)
@@ -147,6 +150,8 @@ class ModelBase(GLBase):
         self._rotation = 0.0
         self._pan = [0.0, 0.0]
         self._fit_bounds = None
+        self._bounds_stamp = None
+        self._bounds_cache.clear()
         self._last_pose_parameters = None
         metadata = model.metadata if model is not None else None
         self._physics.Reset(metadata)

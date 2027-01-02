@@ -209,12 +209,15 @@ python tests\tkinter_test.py --timeline sample_全自動_test2 --smoke
 | `IsInModelArea(x, y)` 与 `SetViewportOrigin(x, y)` | 全局坐标命中测试。 |
 | `SetOffset(dx, dy)`、`SetOffsetX(x)`、`SetOffsetY(y)`、`SetScale(scale)`、`SetScaleX(scale)`、`SetScaleY(scale)`、`Rotate(degrees)`、`GetMvp()`、`GetCanvasSize()`、`GetCanvasSizePixel()`、`GetPixelsPerUnit()` | 视图控制。 |
 | `GetModelSize(*, clip_to_viewport=False)`、`GetModelBounds(*, clip_to_viewport=False)` | 返回当前模型的紧贴 `(宽, 高)` 或 `(左, 上, 右, 下)`，右下边界不含，单位为逻辑像素。无可见像素时分别返回 `(0, 0)` 和 `None`。 |
+| `GetModelFixedSize()`、`GetModelFixedBounds()` | 返回同一模型恒定的 `(宽, 高)` 或 `(左, 上, 右, 下)`，单位为模型原始像素；没有边界时分别返回 `(0, 0)` 和 `None`。 |
 | `FitView()`、`PanBy(dx, dy)`、`ZoomBy(factor)` | 相对视图控制。 |
 | `SetPhysics(enabled=True)`、`SetMouseFollow(enabled=True)`、`Drag(x, y)`、`SetAutoBreathEnable(enable)`、`SetAutoBlinkEnable(enable)` | 效果控制。 |
 | `SetColor(color=None)`、`SetMask(image=None, *, rect=None)` | 运行时乘色与视口 Alpha 遮罩。 |
 | `LipSyncAsync(path, *, parameter=None, closed=None, opened=None, clock=None)`、`StopLipSync()` | 异步 WAV 驱动口型。 |
 
-宽高测量不需要 OpenGL 上下文。它按当前姿态和视图变换，在逻辑像素中心采样基础级纹理的 Alpha，并考虑部件不透明度、整体乘色的 Alpha 和遮罩，不计背景或透明留白。默认包含画布外的部分；传入 `clip_to_viewport=True` 只测量画布内的部分。
+两种测量都不需要 OpenGL 上下文。动态宽高按当前姿态和视图变换测量可见像素，考虑部件不透明度、整体 Alpha 和遮罩，不计背景或透明留白。同一姿态与材质状态的查询复用结果。默认包含画布外的部分；传入 `clip_to_viewport=True` 只测量画布内的部分。
+
+固定接口适合给布局预留空间。首次查询会合并 PSB 角色标记与默认姿态、时间轴采样及单参数样本的网格外框，可能包含纹理留白；之后直接读取缓存。结果不随动画、缩放、旋转、平移、视口或遮罩变化。这是对模型自带姿态范围的估计，不是每个子帧或运行时效果任意组合的数学上限。建议在开始逐帧渲染前先查询一次。
 
 自动呼吸默认关闭。用 `model.SetAutoBreathEnable(True)` 开启、`model.SetAutoBreathEnable(False)` 关闭，通过 `model.auto_breath_enabled` 读取当前状态。优先使用模型的专用呼吸参数，也可用 `body_UD` 做小幅起伏；两种参数都没有时，开启呼吸不会改变姿态。
 
