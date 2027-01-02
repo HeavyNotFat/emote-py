@@ -17,16 +17,6 @@ PREFERRED_MODEL = ROOT / "Resources" / "models" / "chocola-lolita.pure.psb"
 MODEL_PATH = PREFERRED_MODEL if PREFERRED_MODEL.is_file() else ROOT / "examples" / "chara.psb"
 
 
-def _surface_format() -> QSurfaceFormat:
-    """返回 OpenGL 3.3 Core 表面格式。"""
-    fmt = QSurfaceFormat()
-    fmt.setVersion(3, 3)
-    fmt.setProfile(QSurfaceFormat.CoreProfile)
-    fmt.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
-    fmt.setSamples(4)
-    return fmt
-
-
 class EmoteView(QOpenGLWidget):
     """演示物理、指针跟随和自动眨眼的 QOpenGLWidget 视图。"""
 
@@ -101,7 +91,6 @@ class EmoteView(QOpenGLWidget):
 
 
 if __name__ == "__main__":
-    QSurfaceFormat.setDefaultFormat(_surface_format())
     app = QApplication([])
     window = EmoteView()
     window.resize(420, 700)
