@@ -10,7 +10,6 @@ from .rules import BuildControls
 from .types import BustControl, ChainControl
 
 MAX_PHYSICS_PRECISION = 60
-"""物理系统的默认及最高锚点采样频率（Hz）。"""
 _TICKS_PER_SECOND = 60.0
 _MAX_FRAME_TICKS = 15.0
 _Anchors = Mapping[str, tuple[float, float, float]]
